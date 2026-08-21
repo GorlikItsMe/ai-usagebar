@@ -730,6 +730,22 @@ async fn build_outcome(client: &Client, config: &Config, tab: &TabId) -> Result<
             .await?;
             Ok(outcome.into())
         }
+        VendorId::OpenCodeZen => {
+            let (workspace_id, auth_cookie) =
+                crate::config::resolve_opencode_zen(&config.opencode_zen)?;
+            let cache = crate::cache::Cache::for_vendor("opencode-zen")?;
+            let endpoints = crate::opencode_zen::fetch::Endpoints::for_workspace(&workspace_id);
+            let outcome = crate::opencode_zen::fetch::fetch_snapshot(
+                client,
+                &workspace_id,
+                &auth_cookie,
+                &cache,
+                &endpoints,
+                crate::opencode_zen::fetch::SCRAPE_TTL,
+            )
+            .await?;
+            Ok(outcome.into())
+        }
     }
 }
 

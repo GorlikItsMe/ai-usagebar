@@ -160,6 +160,7 @@ pub fn compact_cells(snapshot: &VendorSnapshot) -> (String, Vec<(String, PaceSev
         }
         VendorSnapshot::Openrouter(s) => (String::new(), vec![money(s.balance())]),
         VendorSnapshot::Deepseek(s) => (String::new(), vec![ccy(s.balance, &s.currency)]),
+        VendorSnapshot::OpenCodeZen(s) => (String::new(), vec![money(s.balance)]),
         VendorSnapshot::Kimi(s) => (
             s.plan.clone().unwrap_or_default(),
             vec![pct("wk", s.weekly_pct()), pct("5h", s.window_pct())],
@@ -275,7 +276,8 @@ pub fn headline_pct(snapshot: &VendorSnapshot) -> Option<i32> {
         | VendorSnapshot::Kilo(_)
         | VendorSnapshot::Novita(_)
         | VendorSnapshot::Moonshot(_)
-        | VendorSnapshot::Grok(_) => None,
+        | VendorSnapshot::Grok(_)
+        | VendorSnapshot::OpenCodeZen(_) => None,
     }
 }
 
@@ -336,6 +338,7 @@ pub(crate) fn sections_with_metadata_for(
                 VendorSnapshot::Kiro(s) => kiro_sections(s, now),
                 VendorSnapshot::NousResearch(s) => nous_sections(s, now),
                 VendorSnapshot::OpenCodeGo(s) => opencode_go_sections(s, now),
+                VendorSnapshot::OpenCodeZen(s) => opencode_zen_sections(s),
             };
             // Inject the (already-absolute) fetched-at instant into the title
             // row, right-aligned. Pre-snapshotted in app::refresh_one so it
@@ -802,6 +805,66 @@ fn opencode_go_sections(
         }
     }
     sections
+}
+
+/// OpenCode Zen is a prepaid balance: the panel is the headline amount plus,
+/// only when the dashboard has a monthly limit configured, one real-percentage
+/// metric — a balance must never masquerade as a quota bar.
+fn opencode_zen_sections(s: &crate::opencode_zen::types::Billing) -> SectionBuilder {
+    let mut v = SectionBuilder::new(vec![
+        Section::Title {
+            left: "OpenCode Zen".into(),
+            right: None,
+        },
+        Section::Spacer,
+    ]);
+    v.push(Section::Text {
+        label: "Balance".into(),
+        value: format!("${:.2}", s.balance),
+    });
+    if let Some(usage) = s.monthly_usage {
+        match s.monthly_limit.filter(|limit| *limit > 0.0) {
+            Some(limit) => {
+                let pct = ((usage / limit) * 100.0).round().clamp(0.0, 100.0) as i32;
+                v.push_metric(
+                    Section::Metric {
+                        label: "This month".into(),
+                        pct: pct as u16,
+                        severity: severity_for(pct),
+                        value_label: format!("${usage:.2} of ${limit:.2}"),
+                        footnote: format!("${:.2} remaining", (limit - usage).max(0.0)),
+                    },
+                    None,
+                );
+            }
+            None => v.push(Section::Text {
+                label: "Spent this month".into(),
+                value: format!("${usage:.2}"),
+            }),
+        }
+    }
+    if s.auto_reload {
+        let config = match (s.reload_amount, s.reload_trigger) {
+            (Some(amount), Some(trigger)) => format!("${amount:.2} below ${trigger:.2}"),
+            (Some(amount), None) => format!("${amount:.2}"),
+            _ => String::new(),
+        };
+        v.push(Section::Text {
+            label: "Auto-reload".into(),
+            value: if config.is_empty() {
+                "on".into()
+            } else {
+                format!("on ({config})")
+            },
+        });
+    }
+    if let Some(payment) = s.last_payment {
+        v.push(Section::Text {
+            label: "Last top-up".into(),
+            value: format!("${payment:.2}"),
+        });
+    }
+    v
 }
 
 /// Kiro has a single credit pool, so the panel is a single metric bar plus

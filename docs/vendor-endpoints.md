@@ -24,6 +24,7 @@ defensive and includes opt-in live tests for catching response changes.
 | **Kiro CLI** | `codewhisperer.<region>.amazonaws.com` `GetUsageLimits` (undocumented; the same call kiro-cli's own `/usage` slash command makes) | Single credit pool this cycle — used/limit/%, plan, reset | No — widget/TUI only |
 | **Nous Research** | `portal.nousresearch.com/api/oauth/account` (OAuth-authenticated Portal account response) | Subscription usage %, subscription credits, top-up/purchased credits, total usable credits, renewal | Yes |
 | **OpenCode Go** | `opencode.ai/zen/go/v1/usage` | Rolling, weekly, and monthly `percent` windows with absolute reset timestamps | Yes |
+| **OpenCode Zen** | `opencode.ai/workspace/{id}/billing` HTML (undocumented; the web console's own page, scraped with the session `auth` cookie — no JSON endpoint exists yet, anomalyco/opencode#10448) | Pay-as-you-go balance ($), monthly usage vs optional limit, auto-reload config, last top-up | No — widget/TUI only |
 
 
 ## Stability notes

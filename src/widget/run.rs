@@ -160,6 +160,7 @@ async fn build_output(cli: &Cli) -> Result<WaybarOutput> {
         Vendor::Kiro => kiro_output(cli, &config).await,
         Vendor::NousResearch => nous_output(cli).await,
         Vendor::OpenCodeGo => opencode_go_output(cli, &config).await,
+        Vendor::OpenCodeZen => opencode_zen_output(cli, &config).await,
     }
 }
 
@@ -241,6 +242,41 @@ async fn opencode_go_output(cli: &Cli, config: &Config) -> Result<WaybarOutput> 
         &theme_from_cli(cli),
         &RenderOpts::from_cli(cli),
         Utc::now(),
+    ))
+}
+
+/// OpenCode Zen PAYG balance — scraped from the billing page with the
+/// session cookie; no API key exists for it.
+async fn opencode_zen_output(cli: &Cli, config: &Config) -> Result<WaybarOutput> {
+    let (workspace_id, auth_cookie) = crate::config::resolve_opencode_zen(&config.opencode_zen)?;
+    let client = http_client()?;
+    let cache = vendor_cache(cli, "opencode-zen")?;
+    let endpoints = crate::opencode_zen::fetch::Endpoints::for_workspace(&workspace_id);
+    let outcome = match crate::opencode_zen::fetch::fetch_snapshot(
+        &client,
+        &workspace_id,
+        &auth_cookie,
+        &cache,
+        &endpoints,
+        crate::opencode_zen::fetch::SCRAPE_TTL,
+    )
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) if error.is_transient() => {
+            return Ok(WaybarOutput::loading(cli.icon.as_deref()));
+        }
+        Err(error) => return Err(error),
+    };
+    let snapshot = outcome.snapshot.clone();
+    let vendor_outcome: VendorOutcome = outcome.into();
+    Ok(crate::opencode_zen::vendor::render_with_threshold(
+        &vendor_outcome,
+        &snapshot,
+        &theme_from_cli(cli),
+        &RenderOpts::from_cli(cli),
+        Utc::now(),
+        config.opencode_zen.low_balance_warn_usd,
     ))
 }
 

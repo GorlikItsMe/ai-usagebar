@@ -33,6 +33,7 @@ pub mod nous;
 pub mod novita;
 pub mod openai;
 pub mod opencode_go;
+pub mod opencode_zen;
 pub mod openrouter;
 pub mod pacing;
 pub mod pango;

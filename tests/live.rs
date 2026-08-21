@@ -52,6 +52,10 @@
 //! - **SuperGrok**: asks the official Grok Build CLI's `x.ai/billing` ACP
 //!   extension, then asserts usage percent and plan. Set
 //!   `SUPERGROK_GROK_BINARY` to the trusted official executable.
+//! - **OpenCode Zen**: scrapes the workspace billing page with the `auth`
+//!   cookie from `[opencode-zen]` in config.toml, asserting a finite
+//!   non-negative balance and non-negative optional monthly fields.
+//!   `opencode_zen_live` skips when that section is not configured.
 
 use std::time::Duration;
 
@@ -549,5 +553,68 @@ async fn minimax_live() {
             .video_session
             .as_ref()
             .map(|w| w.utilization_pct),
+    );
+}
+
+#[tokio::test]
+#[ignore = "live API; run with --ignored"]
+async fn opencode_zen_live() {
+    // Reads the real user config on purpose: this suite is #[ignore]d from
+    // plain `cargo test`, and Zen's credentials live only there (no env var).
+    let config = ai_usagebar::config::Config::load().expect("load real config");
+    let Ok((workspace_id, auth_cookie)) =
+        ai_usagebar::config::resolve_opencode_zen(&config.opencode_zen)
+    else {
+        eprintln!(
+            "opencode_zen_live: [opencode-zen] not configured — skipping optional Zen smoke test"
+        );
+        return;
+    };
+    let cache = xdg_cache_for("opencode-zen");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let endpoints = ai_usagebar::opencode_zen::fetch::Endpoints::for_workspace(&workspace_id);
+    let out = ai_usagebar::opencode_zen::fetch_snapshot(
+        &client,
+        &workspace_id,
+        &auth_cookie,
+        &cache,
+        &endpoints,
+        Duration::from_secs(0),
+    )
+    .await
+    .expect("OpenCode Zen scrape should succeed against the real billing page");
+
+    let snap = &out.snapshot;
+    assert!(
+        snap.balance.is_finite() && snap.balance >= 0.0,
+        "opencode zen: balance {:?} is not a plausible prepaid amount — page shape changed?",
+        snap.balance
+    );
+    for (label, value) in [
+        ("monthly_limit", snap.monthly_limit),
+        ("monthly_usage", snap.monthly_usage),
+        ("last_payment", snap.last_payment),
+    ] {
+        if let Some(value) = value {
+            assert!(
+                value.is_finite() && value >= 0.0,
+                "opencode zen: {label}={value} is not a plausible dollar amount"
+            );
+        }
+    }
+    println!(
+        "✅ opencode-zen — balance ${:.2}, month {} / {}, reload {:?}, last top-up {:?}",
+        snap.balance,
+        snap.monthly_usage
+            .map(|v| format!("${v:.2}"))
+            .unwrap_or_else(|| "—".into()),
+        snap.monthly_limit
+            .map(|v| format!("${v:.2}"))
+            .unwrap_or_else(|| "no limit".into()),
+        snap.auto_reload,
+        snap.last_payment,
     );
 }

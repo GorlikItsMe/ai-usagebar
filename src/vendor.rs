@@ -128,6 +128,8 @@ pub enum VendorId {
     NousResearch,
     #[serde(rename = "opencode-go")]
     OpenCodeGo,
+    #[serde(rename = "opencode-zen")]
+    OpenCodeZen,
 }
 
 impl VendorId {
@@ -151,6 +153,7 @@ impl VendorId {
             VendorId::Kiro => "kiro",
             VendorId::NousResearch => "nous",
             VendorId::OpenCodeGo => "opencode-go",
+            VendorId::OpenCodeZen => "opencode-zen",
         }
     }
 
@@ -177,6 +180,7 @@ impl VendorId {
             VendorId::Kiro => "Kiro",
             VendorId::NousResearch => "Nous Research",
             VendorId::OpenCodeGo => "OpenCode Go",
+            VendorId::OpenCodeZen => "OpenCode Zen",
         }
     }
 
@@ -200,6 +204,7 @@ impl VendorId {
             VendorId::Kiro,
             VendorId::NousResearch,
             VendorId::OpenCodeGo,
+            VendorId::OpenCodeZen,
         ]
     }
 }
@@ -263,6 +268,12 @@ mod tests {
         assert_eq!(
             serde_json::to_value(VendorId::OpenCodeGo).unwrap(),
             serde_json::json!("opencode-go")
+        );
+        assert_eq!(VendorId::OpenCodeZen.slug(), "opencode-zen");
+        assert_eq!(VendorId::OpenCodeZen.display_name(), "OpenCode Zen");
+        assert_eq!(
+            serde_json::to_value(VendorId::OpenCodeZen).unwrap(),
+            serde_json::json!("opencode-zen")
         );
     }
 

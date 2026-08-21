@@ -356,6 +356,7 @@ pub enum VendorSnapshot {
     Kiro(KiroSnapshot),
     NousResearch(crate::nous::types::AccountSnapshot),
     OpenCodeGo(crate::opencode_go::types::Usage),
+    OpenCodeZen(crate::opencode_zen::types::Billing),
 }
 
 /// Google Antigravity 2.0 / CLI snapshot. The API groups models into Gemini
