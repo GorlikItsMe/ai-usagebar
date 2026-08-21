@@ -10,7 +10,7 @@
 # is selected when the TUI opens. Comment out to default to Anthropic.
 # Valid: anthropic | anthropic_api | openai | zai | openrouter | deepseek
 #        | kimi | kilo | novita | moonshot | grok | supergrok | antigravity
-#        | cursor | minimax | kiro | nous | opencode-go
+#        | cursor | minimax | kiro | nous | opencode-go | opencode-zen
 # When unset, the TUI opens on the Overview (all vendors at once); set this to
 # open directly on a vendor's tab instead.
 # primary = "anthropic"
@@ -294,3 +294,20 @@ enabled = false
 enabled = false
 api_key_env = "OPENCODE_GO_API_KEY"
 # api_key = "[REDACTED]"  # optional inline fallback; prefer the environment
+
+# OpenCode Zen — pay-as-you-go balance, scraped from the workspace billing
+# page (there is no JSON endpoint for it yet, anomalyco/opencode#10448).
+# workspace_id: from your billing URL — opencode.ai/workspace/<id>/billing
+# auth_cookie:  the `auth` session cookie for opencode.ai (DevTools →
+#               Storage → Cookies). Valid roughly a year; re-copy when
+#               requests start failing with HTTP 401. There is deliberately
+#               no environment-variable fallback: OPENCODE_* collides with
+#               the opencode client's own variables. A non-empty cookie here
+#               auto-tightens this file to 0600.
+# low_balance_warn_usd: without a dashboard monthly limit, the widget turns
+#               warn-orange once the remaining balance drops below this.
+[opencode-zen]
+enabled = false
+workspace_id = ""
+auth_cookie = ""
+low_balance_warn_usd = 5.0

@@ -57,6 +57,8 @@ pub struct Config {
     pub nous: NousConfig,
     #[serde(rename = "opencode-go")]
     pub opencode_go: OpenCodeGoConfig,
+    #[serde(rename = "opencode-zen")]
+    pub opencode_zen: OpenCodeZenConfig,
 }
 
 /// UI / dispatch preferences. Currently just `primary` — which vendor the
@@ -497,6 +499,41 @@ impl Default for OpenCodeGoConfig {
     }
 }
 
+/// OpenCode Zen pay-as-you-go account. Unlike Go (an API key against a JSON
+/// endpoint) Zen's balance is only reachable by scraping the workspace
+/// billing page with the console's session cookie, so the credentials here
+/// are a workspace id plus that cookie — no env var, deliberately, to avoid
+/// colliding with the opencode client's own `OPENCODE_*` variables.
+///
+/// Opt-in (`enabled` defaults to `false`): it sends a session secret to a web
+/// page and scrapes HTML, so it stays off until explicitly turned on.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct OpenCodeZenConfig {
+    pub enabled: bool,
+    /// Workspace id from the billing URL — `opencode.ai/workspace/<id>/billing`.
+    pub workspace_id: String,
+    /// The `auth` session cookie from opencode.ai (DevTools → Storage →
+    /// Cookies). Valid roughly a year; re-copy when requests start failing.
+    /// Treated like an inline `api_key`: the config file is auto-tightened to
+    /// 0600 while this holds a value.
+    pub auth_cookie: String,
+    /// Without a dashboard monthly limit, severity colors come from absolute
+    /// balance bands; this is the warn-band floor in USD.
+    pub low_balance_warn_usd: f64,
+}
+
+impl Default for OpenCodeZenConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            workspace_id: String::new(),
+            auth_cookie: String::new(),
+            low_balance_warn_usd: crate::opencode_zen::vendor::DEFAULT_LOW_BALANCE_WARN_USD,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ZaiConfig {
@@ -913,6 +950,21 @@ fn resolve_api_key_in_section(
     )))
 }
 
+/// Resolve the OpenCode Zen scrape credentials: both fields are required and
+/// there is deliberately no env-var fallback (see [`OpenCodeZenConfig`]).
+pub fn resolve_opencode_zen(cfg: &OpenCodeZenConfig) -> crate::error::Result<(String, String)> {
+    let workspace_id = cfg.workspace_id.trim();
+    let auth_cookie = cfg.auth_cookie.trim();
+    if workspace_id.is_empty() || auth_cookie.is_empty() {
+        return Err(crate::error::AppError::Credentials(format!(
+            "OpenCode Zen: set `workspace_id` (from the billing URL) and `auth_cookie` \
+             (the opencode.ai session cookie) under [opencode-zen] in {}.",
+            config_path_hint()
+        )));
+    }
+    Ok((workspace_id.to_string(), auth_cookie.to_string()))
+}
+
 fn is_valid_env_var_name(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
@@ -991,6 +1043,9 @@ impl Config {
                 .iter()
                 .map(|account| account.api_key.as_deref()),
         )
+        .chain(std::iter::once(Some(
+            self.opencode_zen.auth_cookie.as_str(),
+        )))
         .any(|key| key.is_some_and(|key| !key.is_empty()))
     }
 
@@ -1037,6 +1092,7 @@ impl Config {
             VendorId::Kiro => self.kiro.enabled,
             VendorId::NousResearch => self.nous.enabled,
             VendorId::OpenCodeGo => self.opencode_go.enabled,
+            VendorId::OpenCodeZen => self.opencode_zen.enabled,
         }
     }
 
@@ -1089,6 +1145,29 @@ impl Config {
         if self.supergrok.grok_binary.as_os_str().is_empty() {
             return Err(AppError::Other(
                 "[supergrok] grok_binary must not be empty".into(),
+            ));
+        }
+        if self.opencode_zen.enabled {
+            if self.opencode_zen.workspace_id.trim().is_empty() {
+                return Err(AppError::Other(
+                    "[opencode-zen] enabled but workspace_id is empty — copy the id from \
+                     your billing URL (opencode.ai/workspace/<id>/billing)"
+                        .into(),
+                ));
+            }
+            if self.opencode_zen.auth_cookie.trim().is_empty() {
+                return Err(AppError::Other(
+                    "[opencode-zen] enabled but auth_cookie is empty — copy the `auth` \
+                     cookie for opencode.ai from your browser (DevTools → Storage → Cookies)"
+                        .into(),
+                ));
+            }
+        }
+        if !self.opencode_zen.low_balance_warn_usd.is_finite()
+            || self.opencode_zen.low_balance_warn_usd < 0.0
+        {
+            return Err(AppError::Other(
+                "[opencode-zen] low_balance_warn_usd must be finite and non-negative".into(),
             ));
         }
         let mut labels = HashSet::new();
