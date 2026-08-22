@@ -110,6 +110,20 @@ fn reload_flag(region: &str) -> bool {
         || raw_value_starts_grouping(region, "reload")
 }
 
+/// Value cursor when `bytes[start..]` opens `\b<name>\b\s*:\s*`, else `None`
+/// — the shared `\bname:` locator behind [`field_number`], [`flag_field`] and
+/// [`raw_value_starts_grouping`].
+fn field_value_at(bytes: &[u8], start: usize, needle: &[u8]) -> Option<usize> {
+    if start > 0 && is_word(bytes[start - 1]) {
+        return None;
+    }
+    let colon_at = skip_ws(bytes, start + needle.len());
+    if get(bytes, colon_at) != Some(b':') {
+        return None;
+    }
+    Some(skip_ws(bytes, colon_at + 1))
+}
+
 /// First `\b<name>\b\s*:\s*(-?\d+(\.\d+)?)` — signed decimal, no grouping.
 fn field_number(haystack: &str, name: &str) -> Option<f64> {
     let bytes = haystack.as_bytes();
@@ -117,14 +131,9 @@ fn field_number(haystack: &str, name: &str) -> Option<f64> {
     let mut from = 0;
     while let Some(start) = find(bytes, from, needle) {
         from = start + 1;
-        if start > 0 && is_word(bytes[start - 1]) {
+        let Some(value_at) = field_value_at(bytes, start, needle) else {
             continue;
-        }
-        let cursor = skip_ws(bytes, start + needle.len());
-        if get(bytes, cursor) != Some(b':') {
-            continue;
-        }
-        let value_at = skip_ws(bytes, cursor + 1);
+        };
         let negative = get(bytes, value_at) == Some(b'-');
         let digits_at = if negative { value_at + 1 } else { value_at };
         let Some((mut value, end)) = parse_plain_number(bytes, digits_at) else {
@@ -148,14 +157,9 @@ fn flag_field(haystack: &str, name: &str) -> Option<bool> {
     let mut from = 0;
     while let Some(start) = find(bytes, from, needle) {
         from = start + 1;
-        if start > 0 && is_word(bytes[start - 1]) {
+        let Some(value_at) = field_value_at(bytes, start, needle) else {
             continue;
-        }
-        let cursor = skip_ws(bytes, start + needle.len());
-        if get(bytes, cursor) != Some(b':') {
-            continue;
-        }
-        let value_at = skip_ws(bytes, cursor + 1);
+        };
         if starts_with(bytes, value_at, b"!0") || starts_with(bytes, value_at, b"true") {
             return Some(true);
         }
@@ -177,14 +181,9 @@ fn raw_value_starts_grouping(haystack: &str, name: &str) -> bool {
     let mut from = 0;
     while let Some(start) = find(bytes, from, needle) {
         from = start + 1;
-        if start > 0 && is_word(bytes[start - 1]) {
+        let Some(value_at) = field_value_at(bytes, start, needle) else {
             continue;
-        }
-        let cursor = skip_ws(bytes, start + needle.len());
-        if get(bytes, cursor) != Some(b':') {
-            continue;
-        }
-        let value_at = skip_ws(bytes, cursor + 1);
+        };
         if matches!(get(bytes, value_at), Some(b'{') | Some(b'[')) {
             return true;
         }
@@ -268,20 +267,7 @@ fn parse_data_slot(html: &str) -> Option<Billing> {
 fn display_dollar_value(segment: &str) -> Option<f64> {
     const MARKER: &str = "data-slot=\"billing-value\">";
     let rest = &segment[find(segment.as_bytes(), 0, MARKER.as_bytes())? + MARKER.len()..];
-    let bytes = rest.as_bytes();
-    let mut cursor = 0;
-    while cursor < bytes.len() {
-        match bytes[cursor] {
-            b'$' => {
-                cursor += 1;
-                break;
-            }
-            b'0'..=b'9' => break,
-            _ => cursor += 1,
-        }
-    }
-    let (value, _) = parse_comma_number(bytes, cursor)?;
-    Some(value)
+    first_display_amount(rest.as_bytes())
 }
 
 /// Rendered payments table fallback: first non-refunded
@@ -313,22 +299,8 @@ fn parse_data_slot_payment(html: &str) -> Option<f64> {
         {
             continue;
         }
-        let scope_bytes = scope.as_bytes();
-        let bytes = &scope_bytes[inner_start..inner_end];
-        let mut cursor = 0;
-        while cursor < bytes.len() {
-            match bytes[cursor] {
-                b'$' => {
-                    cursor += 1;
-                    break;
-                }
-                b'0'..=b'9' => break,
-                _ => cursor += 1,
-            }
-        }
-        if let Some((value, _)) = parse_comma_number(bytes, cursor)
-            && value.is_finite()
-            && value > 0.0
+        if let Some(value) = first_display_amount(&scope.as_bytes()[inner_start..inner_end])
+            .filter(|value| value.is_finite() && *value > 0.0)
         {
             return Some(value);
         }
@@ -370,6 +342,24 @@ fn find(haystack: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
     }
     (from..=haystack.len() - needle.len())
         .find(|&index| &haystack[index..index + needle.len()] == needle)
+}
+
+/// First rendered amount in `bytes` — an optional `$` followed by a
+/// comma-grouped number (`$12.34`, `$1,234.56`), already display dollars.
+/// Shared by the billing-item and payment-cell readers.
+fn first_display_amount(bytes: &[u8]) -> Option<f64> {
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        match bytes[cursor] {
+            b'$' => {
+                cursor += 1;
+                break;
+            }
+            b'0'..=b'9' => break,
+            _ => cursor += 1,
+        }
+    }
+    parse_comma_number(bytes, cursor).map(|(value, _)| value)
 }
 
 /// `\d+(\.\d+)?` — no sign, no grouping commas. Returns (value, end index).

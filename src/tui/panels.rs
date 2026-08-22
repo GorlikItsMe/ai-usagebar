@@ -825,7 +825,7 @@ fn opencode_zen_sections(s: &crate::opencode_zen::types::Billing) -> SectionBuil
     if let Some(usage) = s.monthly_usage {
         match s.monthly_limit.filter(|limit| *limit > 0.0) {
             Some(limit) => {
-                let pct = ((usage / limit) * 100.0).round().clamp(0.0, 100.0) as i32;
+                let pct = crate::opencode_zen::vendor::consumed_pct(usage, limit);
                 v.push_metric(
                     Section::Metric {
                         label: "This month".into(),
@@ -844,11 +844,7 @@ fn opencode_zen_sections(s: &crate::opencode_zen::types::Billing) -> SectionBuil
         }
     }
     if s.auto_reload {
-        let config = match (s.reload_amount, s.reload_trigger) {
-            (Some(amount), Some(trigger)) => format!("${amount:.2} below ${trigger:.2}"),
-            (Some(amount), None) => format!("${amount:.2}"),
-            _ => String::new(),
-        };
+        let config = crate::opencode_zen::vendor::reload_config(s);
         v.push(Section::Text {
             label: "Auto-reload".into(),
             value: if config.is_empty() {

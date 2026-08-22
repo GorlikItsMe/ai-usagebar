@@ -25,6 +25,9 @@ pub const SCRAPE_TTL: Duration = Duration::from_secs(300);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const LOCK_TIMEOUT: Duration = Duration::from_secs(15);
 const SCHEMA_ERROR: &str = "OpenCode Zen billing page schema mismatch";
+/// Fixed stand-in for every reqwest-produced error string: their `Display`
+/// embeds the full request URL — and with it the workspace id.
+const TRANSPORT_ERROR: &str = "OpenCode Zen billing page is unreachable";
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:148.0) Gecko/20100101 Firefox/148.0";
 
 #[derive(Debug, Clone)]
@@ -87,7 +90,16 @@ pub async fn fetch_snapshot(
                 cache_age: Some(Duration::ZERO),
             })
         }
-        Err(error @ AppError::Transport(_)) => fallback_or_error(cache, None, &target, error),
+        // reqwest's own error text embeds the full billing URL — workspace id
+        // included — so network-class failures never propagate verbatim
+        // (`read_body_capped` surfaces streaming errors as `Other`). Staying
+        // transient means no `.last_error` write; stale cache still applies.
+        Err(AppError::Transport(_) | AppError::Other(_)) => fallback_or_error(
+            cache,
+            None,
+            &target,
+            AppError::Transport(TRANSPORT_ERROR.to_string()),
+        ),
         Err(AppError::Http { status, .. }) => {
             // Never forward the scraped body: it is untrusted markup fetched
             // with the session cookie, unlike the JSON vendors' API errors.
@@ -377,6 +389,70 @@ mod tests {
         assert!(rendered.contains("schema"), "{rendered}");
         assert!(!rendered.contains(COOKIE), "{rendered}");
         assert!(!rendered.contains(WS_ID), "{rendered}");
+    }
+
+    #[tokio::test]
+    async fn transport_failure_is_terse_without_leaking_the_workspace_id() {
+        let (_dir, cache) = cache_fixture();
+        // Nothing listens here: connect-refused surfaces as reqwest's
+        // URL-bearing Transport text before redaction.
+        let endpoints = Endpoints {
+            billing: format!("http://127.0.0.1:1/workspace/{WS_ID}/billing"),
+        };
+
+        let error = fetch_snapshot(
+            &reqwest::Client::new(),
+            WS_ID,
+            COOKIE,
+            &cache,
+            &endpoints,
+            Duration::ZERO,
+        )
+        .await
+        .expect_err("dead endpoint without cache must fail");
+
+        let rendered = error.to_string();
+        assert!(rendered.contains("unreachable"), "{rendered}");
+        assert!(!rendered.contains("127.0.0.1"), "{rendered}");
+        assert!(!rendered.contains(WS_ID), "{rendered}");
+        assert!(!rendered.contains(COOKIE), "{rendered}");
+    }
+
+    #[tokio::test]
+    async fn transport_failure_serves_stale_cache_and_stays_transient() {
+        let (_dir, cache) = cache_fixture();
+        let seeded = serde_json::json!({
+            "target": target_key(WS_ID),
+            "response": billing_repr(&Billing {
+                balance: 9.87,
+                monthly_limit: None,
+                monthly_usage: Some(1.0),
+                auto_reload: false,
+                reload_amount: None,
+                reload_trigger: None,
+                last_payment: None,
+            }),
+        });
+        cache.write_payload(seeded.to_string().as_bytes()).unwrap();
+        let endpoints = Endpoints {
+            billing: format!("http://127.0.0.1:1/workspace/{WS_ID}/billing"),
+        };
+
+        let output = fetch_snapshot(
+            &reqwest::Client::new(),
+            WS_ID,
+            COOKIE,
+            &cache,
+            &endpoints,
+            Duration::ZERO,
+        )
+        .await
+        .expect("stale fallback");
+
+        assert!(output.stale);
+        // Transient contract: transport failures never write `.last_error`.
+        assert!(output.last_error.is_none());
+        assert!((output.snapshot.balance - 9.87).abs() < 1e-9);
     }
 
     #[tokio::test]

@@ -79,8 +79,20 @@ fn money(value: f64) -> String {
     format!("${value:.2}")
 }
 
-fn consumed_pct(usage: f64, limit: f64) -> i32 {
+/// Usage/limit as a clamped integer percent — shared by the bar severity,
+/// the tooltip and the native TUI panel.
+pub(crate) fn consumed_pct(usage: f64, limit: f64) -> i32 {
     ((usage / limit) * 100.0).round().clamp(0.0, 100.0) as i32
+}
+
+/// The auto-reload configuration as "$X below $Y" / "$X", or empty when the
+/// dashboard reports no amounts — shared by the tooltip and the TUI panel.
+pub(crate) fn reload_config(snap: &Billing) -> String {
+    match (snap.reload_amount, snap.reload_trigger) {
+        (Some(amount), Some(trigger)) => format!("{} below {}", money(amount), money(trigger)),
+        (Some(amount), None) => money(amount),
+        _ => String::new(),
+    }
 }
 
 /// Severity from the dashboard's monthly limit when one is set, else from
@@ -214,16 +226,15 @@ fn render_tooltip(
     }
 
     if snap.auto_reload {
-        let config = match (snap.reload_amount, snap.reload_trigger) {
-            (Some(amount), Some(trigger)) => {
-                format!(" — {} below {}", money(amount), money(trigger))
-            }
-            (Some(amount), None) => format!(" — {}", money(amount)),
-            _ => String::new(),
+        let config = reload_config(snap);
+        let detail = if config.is_empty() {
+            String::new()
+        } else {
+            format!(" — {config}")
         };
         lines.push(TooltipLine::Body(format!(
             " <span foreground='{green}'>  ↻  Auto-reload on{}</span>",
-            escape(&config),
+            escape(&detail),
         )));
     }
 
