@@ -9,6 +9,410 @@ Each release is also published at
 
 ## [Unreleased]
 
+## [1.11.0] — 2026-09-05
+
+### Security
+
+- Codex's cache no longer holds the account's `user_id`, `account_id` and
+  `email`. It stored the raw `wham/usage` body, so all three sat in
+  `~/.cache/ai-usagebar/openai/usage.json` for the life of the TTL, though no
+  renderer reads any of them. It now stores the parsed response, which is an
+  allowlist by construction — a field OpenAI adds later cannot start living on
+  disk without someone adding it to the type first. The file was, and remains,
+  mode 0600. This is the rule `CLAUDE.md` already stated for Command Code.
+
+### Added
+
+- **Banked reset credits for Codex and SuperGrok.** Both providers let you earn
+  quota resets and redeem them by hand, on their own expiry clock — information
+  that existed nowhere in ai-usagebar, because it is not the window rollover
+  the `*_reset` placeholders already showed. The count and the next expiry now
+  appear in the Waybar tooltip, the TUI panel, and `ai-usagebar usage --json`
+  (and so in the Omarchy, GNOME and KDE frontends, which read that report) as
+  a list, one row per credit, with its own title and expiry — two Codex
+  "Full reset (Weekly + 5 hr)" credits that lapse hours apart on the same day
+  no longer collapse into a single "next expires" line. New placeholders are
+  `{oai_resets_available}` / `{oai_resets}` and `{sgk_resets_available}` /
+  `{sgk_resets}` (the compact count). A provider with none reports nothing
+  rather than a standing `0`.
+
+  Codex's count rides its usage response; the expiries come from
+  `wham/rate-limit-reset-credits`, called only when something is banked.
+  SuperGrok's come from `grok.com`'s `ConsumerUiSvc/GetRemainingResets`, a
+  gRPC-Web call authenticated with the Grok Build login's own key, parsed by a
+  bounded hand-written protobuf reader rather than a new dependency.
+
+  Read-only: **ai-usagebar never redeems a reset.** The redemption identifier
+  each provider returns beside the expiry is skipped during parsing rather than
+  parsed and dropped, so it reaches neither the cache nor the screen. Both
+  extra calls fail quietly — a broken one costs the expiry date and leaves
+  every quota figure beside it untouched.
+
+### Changed
+
+- SuperGrok's panel no longer repeats the current period's rollover as a
+  standalone "Resets" row. That countdown already sits under the weekly
+  credits bar, the same way Codex 5h and Codex weekly do.
+
+- `README.md` documents the macOS Keychain prompt storm as a known issue, with
+  the workaround, until #148 is fixed. Every release so far is affected on
+  macOS: ai-usagebar's token write-back claims the `Claude Code-credentials`
+  item for its own code signature, and Claude Code's own reads then raise a
+  permission dialog per process.
+- `CONTRIBUTING.md` and a PR template record the pre-PR gate, the checklist
+  review kept asking for, and the bar a new provider has to clear.
+
+- `docs/vendor-endpoints.md` records which providers have been evaluated and not
+  added, and the credential bar a new one has to clear (#146, #147). Xiaomi MiMo
+  is blocked on Xiaomi: its quota routes need a web SSO session, not the plan's
+  API key. Alibaba Cloud Model Studio's Token Plan is wanted and fits the
+  existing patterns, pending the evidence to build it against.
+
+## [1.10.0] — 2026-09-02
+
+### Added
+
+- **GitHub Copilot** is supported as a vendor, selectable with
+  `--vendor copilot` and enabled with `[copilot]` in config. It shows the
+  premium-request, Chat and Completions quotas with their reset, from the
+  `api.github.com/copilot_internal/user` endpoint the VS Code extension uses.
+  There is no key to paste: the OAuth token comes from `gh auth token`, so an
+  existing `gh auth login` is the whole setup, and `GITHUB_COPILOT_TOKEN`
+  overrides it. `gh` is looked up on `PATH` — it has no canonical install
+  location — so `[copilot] gh_binary` pins the executable when that matters.
+  The token is only ever read: it is used in one outgoing `Authorization`
+  header and never copied, cached, logged, or echoed in an error.
+
+### Fixed
+
+- Kimi leads with its rolling 5h window and carries the weekly quota under it,
+  the order every other two-window vendor uses — Claude's `Session (5h)` above
+  `Weekly (7d)`, Codex's `Codex 5h` above `Codex weekly`, GLM's `Session (5h)`
+  above `Weekly`. It was the one provider drawing the long window first, so a
+  glance across vendors compared different rows. The Waybar tooltip and the
+  shared panel projection both move, which carries the Omarchy Quattro panel,
+  the KDE plasmoid, the TUI detail panel, the TUI Overview row (`5h` before
+  `wk`) and `usage --json` with them. Kimi's Waybar bar text, the macOS menu
+  bar and the GNOME dropdown already read the 5h window off the `session_*`
+  alias and are unchanged.
+
+- Kimi's quota rows drop their `55 / 100 · 45 left` counters and show the
+  plain `Resets in 3d 20h` every other window row shows. Kimi was the only
+  vendor spelling a ratio out beside the bar that already draws it, and the
+  raw figures stay available through the `{kimi_*_used}`, `{kimi_*_limit}`
+  and `{kimi_*_remaining}` placeholders for anyone who wants them in a
+  custom format — the bar and its `55%` directly above already said it, three
+  times over. Kimi's rows now go through the shared `push_window` instead of
+  a hand-rolled near-copy of it, so the panel and the Waybar tooltip cannot
+  drift apart again. The tooltip is 16 columns narrower for it. The shared
+  `WindowRow::with_detail` hook the old rows used goes with them — Kimi was
+  its only caller.
+
+- A credential typed into the Omarchy settings panel is now scrubbed from the
+  panel's memory even when the save *fails*. It was only cleared on the success
+  path, so a failed save left the pasted value in a long-lived QML shell. This
+  affects every key-authenticated vendor, not just the new one.
+
+- Antigravity renders whatever windows the running product reports instead of
+  failing when a 5-hour bucket is absent (#139). Antigravity CLI 1.1.22 returns
+  weekly buckets only, so requiring a Gemini 5h window threw away two perfectly
+  good ones and failed the whole vendor with "quota summary has no Gemini 5h
+  bucket". All four windows are optional now — as Z.AI's already were — and a
+  snapshot needs one recognised bucket rather than two specific ones. A cadence
+  with nothing under it no longer draws an empty heading, and the placeholders
+  for a window that did not arrive are empty rather than claiming a figure.
+  Rejecting a summary with nothing recognisable in it is unchanged, and it
+  still names the buckets it did receive. `docs/vendor-endpoints.md` gains the
+  Antigravity row it never had — it was the only provider missing from that
+  table — and the placeholder reference no longer promises all four windows.
+
+## [1.9.1] — 2026-08-30
+
+### Fixed
+
+- Antigravity's "quota summary has no Gemini 5h bucket" error now names the
+  buckets the summary *did* contain, with their windows and groups (#139). The
+  old message said only what was wanted, so a plan with no such pool, a renamed
+  bucket, and a new cadence were indistinguishable from each other — to the user
+  and to a maintainer reading the report. A summary carrying no buckets at all
+  says that instead of listing nothing. The parser is unchanged and still
+  refuses to invent a window it cannot find.
+
+- Named Codex accounts (`[[openai.accounts]]`, added in 1.8.0) are now actually
+  reachable: `--vendor openai --account <label>` was rejected by CLI validation
+  before it could dispatch, `~` in an account's `codex_auth_path` was never
+  expanded, and the TUI and `usage` report skipped openai named accounts
+  entirely. All three paths now mirror the OpenRouter account handling — one
+  tab/report entry per named account, each with its own isolated cache — and
+  openai account labels are validated and de-duplicated on config load like the
+  other multi-account vendors.
+- SuperGrok works again with grok CLI 1.0.13, which dropped the `x.ai/billing`
+  ACP extension the vendor was built on (`-32601 Method not found`, probed
+  directly, after a session handshake, and in leader mode). The vendor now
+  calls the CLI's documented `cli-chat-proxy.grok.com/v1/billing` endpoint
+  first, using the long-lived `key` already stored in the login's `auth.json`
+  — read-only, size-bounded, used only inside one outgoing `Authorization`
+  header, never copied, cached, logged, or echoed in an error — and falls back
+  to the ACP process for CLI builds where the endpoint is unavailable. When
+  both transports fail, the direct error is reported because it reflects the
+  actual login state. Response parsing is unchanged: the proxy returns the
+  same camelCase `BillingConfig` shape the strict wire types already accept.
+  The endpoint is fixed: `GROK_CLI_CHAT_PROXY_BASE_URL` still scopes the
+  cache (it changes which login is in play) but does not choose where the
+  key is sent. The README frontend table, `docs/configuration.md`,
+  `docs/vendor-endpoints.md` and `docs/format-placeholders.md` are updated to
+  match: they described SuperGrok as ACP-only and stated that the login files
+  were never parsed, which stopped being true with this change.
+
+### Changed
+
+- Internal: `account.rs` grew from 7 tests to 22 by splitting its decisions
+  from its prompting and printing (#137) — the deletion-conflict authorization,
+  the keep-list parser, and the status and switch-plan renderers are now pure
+  functions with coverage. No behaviour changes; the extracted code is the code
+  that was there. Regions covered went 22% → 50%, whole-tree 83.9% → 85.1%.
+- Internal: the four-field record every vendor fetch returns, and the policy
+  around it, is now `outcome::Outcome<T>` instead of eighteen private copies
+  (#136). No behaviour changes — the copies had already been reconciled in
+  1.9.0 — but the reconciliation is now structural rather than repeated, and a
+  guard test forbids a second reader of the stale payload. Net −508 lines.
+
+## [1.9.0] — 2026-08-28
+
+### Added
+
+- **Command Code** (`commandcode.ai`) is supported as a vendor, selectable with
+  `--vendor commandcode` and enabled with `[commandcode]` in config. It shows
+  the 5-hour and weekly rolling spend windows — priced in dollars, as Command
+  Code meters spend rather than tokens — plus the plan and the monthly credit
+  remaining. Like Cursor and Kiro CLI it needs no key of its own: it reuses the
+  OAuth credential from either the official CLI or pi
+  (`~/.commandcode/auth.json`, then `~/.pi/agent/auth.json`), with
+  `COMMANDCODE_API_KEY` as an override. The credential is only ever read —
+  refreshing it belongs to the CLI that owns the file — so an expired token is
+  reported as expired rather than silently rewritten.
+
+### Changed
+
+- EUR, GBP, BRL and JPY amounts render with their symbol everywhere. The two
+  money formatters — one for decimal amounts, one for integer minor units —
+  each carried their own currency table, and they disagreed: the same euro
+  figure read `3.50 EUR` in one panel and `€3.50` in another. Both now share a
+  single table. USD and CNY are unchanged, and a currency with no symbol still
+  trails its code rather than guessing one.
+
+### Fixed
+
+- A vendor whose cache is cold now reports **what actually failed** instead of
+  a generic "no usable cache". Claude, Codex, Z.AI, OpenRouter and DeepSeek
+  replaced the original error with that message when there was no cached
+  figure to fall back on, so on a first run an expired key, a `500` and a
+  genuinely empty cache all rendered identically — the useful diagnostic was
+  written to disk and shown only on the *next* refresh. The other thirteen
+  vendors already returned the original error; a guard test keeps the two
+  groups from diverging again.
+- Z.AI's rows in the native panels — Omarchy Quattro, GNOME, KDE and the TUI —
+  carry the pace footnote every other percentage vendor's rows carry
+  (`60% elapsed · 20pts under`) instead of a bare `Resets in 2h 00m`. GLM's
+  session, weekly and monthly MCP windows each report a duration and a reset,
+  so all three pace, off the same `pacing::calc` the `{zai_*_pace}`
+  placeholders already use. Each surface keeps its own way of showing it, so
+  nothing else moves: the arrow stays the widget's, the bar tick the macOS
+  menu bar's, the footnote the panels'.
+
+## [1.8.0] — 2026-08-28
+
+### Added
+
+- Multiple OpenAI (Codex) logins, via `[[openai.accounts]]` (#134). Each entry
+  is a label plus its own `codex_auth_path`, the same shape
+  `[[anthropic.accounts]]` uses and for the same reason: Codex is an OAuth
+  vendor, so an account is a credential file and refreshes write back into
+  whichever one they came from. Named accounts are selected with
+  `--account <label>` and cached separately under
+  `~/.cache/ai-usagebar/openai/<label>`, so two subscriptions can never serve
+  each other's usage. A config without the array behaves exactly as before.
+
+- The Omarchy Quattro plugin can show which provider the bar entry is about.
+  **Show provider name in the top bar** — a new opt-in toggle beside the
+  existing usage-value one, or `omarchy bar set akitaonrails.ai-usagebar
+  showProvider true --json` — prefixes the label with the provider's
+  three-letter code, the same one Waybar's `{vendor_short}` prints, so the
+  entry reads `cld 29%` or `gpt 95%` after the icon. It matters most on a bar
+  that cycles several providers, where the percentage alone never said whose
+  it was. Off by default, so an existing bar entry keeps the label it has
+  today; with the usage value turned off the entry keeps the icon and the
+  code alone, and a vertical bar still shows the icon alone.
+- `ai-usagebar usage --json` reports each entry's `short_name`. It is the field
+  the toggle above draws, and it is additive like the rest of the report.
+
+### Changed
+
+- `{vendor_short}` is now `VendorId::short_name` for every provider instead of
+  a literal repeated in eighteen renderers, so the report, the placeholder and
+  the native panels cannot drift apart. The codes themselves are unchanged, and
+  a test now rejects a duplicate or a non-three-letter one.
+- The `{vendor_short}` reference table lists Nous Research (`nrs`) and OpenCode
+  Go (`ocg`), which both shipped codes without ever being written down.
+- Kimi accepts a **Kimi For Coding subscription** as a credential: when no
+  `KIMI_API_KEY` (or inline `api_key`) is set, the vendor uses the OAuth
+  session the Kimi Code CLI already stored at
+  `~/.kimi-code/credentials/kimi-code.json` — so a subscriber who works through
+  the CLI has nothing to create, paste, or rotate by hand. Same
+  `/coding/v1/usages` endpoint, same weekly + 5h windows; an API key still takes
+  precedence when one is set. New optional `[kimi] credentials_path` (for
+  a relocated `KIMI_CODE_HOME`) and `[kimi] region` — `auto` follows
+  kimi-code's own `~/.kimi-code/region` marker, `cn` pins `api.kimi.com`,
+  `global` pins `api.kimi.ai`.
+
+  The CLI's access token lives 15 minutes, so ai-usagebar refreshes it against
+  `auth.kimi.com/api/oauth/token` and writes the rotated pair **back into
+  kimi-code's own credential file** (atomically, mode 0600) rather than into a
+  private sidecar the way the Kiro vendor does. Kimi rotates the refresh token
+  on every grant: a private copy would leave the CLI holding a superseded token
+  after each widget tick and log the user out of their own CLI. The refresh
+  runs under kimi-code's own `proper-lockfile` protocol so the two clients
+  never rotate at once, and the file is re-read inside the lock so a refresh
+  that landed while waiting is used instead of being redone.
+
+- Kimi's plan label now reads the subscription's own tier name ("Andante",
+  "Moderato", "Allegretto", "Allegro") from `/coding/v1/me`, fetched
+  concurrently with `/usages` so a widget tick still costs one round-trip.
+  `/usages` only carries the `LEVEL_*` wire enum, which was what the bar used
+  to show. When `/me` is unreachable or the account has no coding profile, the
+  enum is humanized instead (`LEVEL_INTERMEDIATE` → `Intermediate`) — never
+  mapped to an invented tier name. A still-fresh cache entry holding a raw
+  `LEVEL_*` plan is refreshed once rather than waiting out its TTL. The
+  profile response's personal fields (email, phone, nickname) are never
+  deserialized, so they cannot reach a snapshot, the cache, or an error
+  message.
+
+### Changed
+
+- Kimi's default widget format now shows both independent quotas —
+  `5h X% · 7d Y%` — instead of a single percentage that silently discarded
+  one of them. A custom `format` in config.toml is untouched. The TUI panel's
+  value column shows the same `{pct}%` every other vendor shows instead of
+  raw request counts; the counts move to the footnote next to the remaining
+  figure and the reset countdown.
+
+## [1.7.0] — 2026-08-25
+
+### Added
+
+- The macOS menu bar shows Z.AI's monthly MCP-tools pool as a fourth row, with
+  its own bar, reset and pace marker — the widget, TUI and native panels have
+  always listed it, only the menu bar had no field for it. It fills the same
+  fourth-window slot Antigravity's second pool uses. An account with no MCP
+  quota reports no reset for it and keeps three rows, and an older binary that
+  does not know `{zai_mcp_*}` degrades the same way.
+
+### Changed
+
+- Kimi's tooltip is drawn with the same window block every other vendor uses —
+  icon + label, progress bar with the percentage, then the reset countdown —
+  instead of the bare `26 / 100  (26%)` pairs it printed before. The counters
+  and the vendor's own remaining figure ride the reset line
+  (`26 / 100 · 74 left`) so nothing reported is lost, and its bar text follows
+  the `{pct}% · {reset}` shape the other percentage vendors already use
+  (`{kimi_weekly_pct}% · {kimi_weekly_reset}`, was a bare `{kimi_weekly_pct}%`).
+- MiniMax's tooltip rows are drawn with the shared window block too, so each
+  pool shows a progress bar rather than a bare `Session 20%` pair.
+
+### Fixed
+
+- Z.AI and MiniMax show the pace arrow (`↑` / `→` / `↓`) next to each
+  percentage in the widget and `--vendor` tooltips. The pace placeholders added
+  in 1.3.0 reached the macOS menu bar, but the default tooltip never consulted
+  them: `tooltip::push_window` had no way to render a glyph, and only the
+  Anthropic renderer had one hand-rolled. The shared helper now takes a
+  `WindowRow`, so the arrow travels with the row. As on the Anthropic tooltip,
+  the elapsed marker inside the bar stays behind `--tooltip-pace-pts`; Codex and
+  Antigravity rows are unchanged.
+
+## [1.6.0] — 2026-08-25
+
+### Added
+
+- First-party Nix flake packaging supports `nix run`, profile installation,
+  direct NixOS and Home Manager consumption, an overlay, and a development
+  shell on x86_64 and aarch64 Linux and macOS.
+
+### Fixed
+
+- A `401`/`403` response body no longer reaches the widget tooltip or the TUI on
+  the run that hit it. The body was redacted on its way to the `.last_error`
+  file but the copy handed to the outcome was built separately from the raw
+  body, so signing out with a warm cache showed the body once and the neutral
+  message on every run after. `Cache::write_last_error` now returns exactly what
+  it persisted, and every vendor that built the pair itself passes that value on
+  — Anthropic, Anthropic API, Antigravity, Deepseek, Grok, Kilo, MiniMax,
+  Moonshot, Novita, OpenAI, OpenRouter and Z.ai. Cursor, Kimi and Kiro already
+  redacted at this point and are unchanged.
+- Antigravity no longer reports a TLS listener's `400 Client sent an HTTP
+  request to an HTTPS server` as the reason a probe run failed. Each product
+  binds an RPC port and an HTTPS port, and the probe order reaches the HTTPS
+  one only after the RPC one has already answered, so that reply describes our
+  own probe rather than the product. Because it is an `Http` and not a
+  `Transport`, letting it stand as the last failure also cost the silent cache
+  fallback that a not-yet-serving product is supposed to get. It is now ranked
+  below every other failure, and still reported when nothing else answered.
+
+## [1.5.2] — 2026-08-24
+
+### Fixed
+
+- Terminal escape sequences in a subprocess's stderr, or in a filesystem path,
+  can no longer repaint or forge a line in output the user is reading (#122).
+  `security` and `tar` diagnostics, `AppError::Io`'s path, the Cursor database
+  diagnostics, and the notes printed by `account switch` are all sanitized now.
+
+## [1.5.1] — 2026-08-23
+
+### Fixed
+
+- `cargo clippy -- -D warnings` now runs on macOS and Windows as well as Linux.
+  Each platform compiles a different slice of the crate — the macOS Keychain
+  fallback, the Windows process and TCP-table walk — so a lint on the slice the
+  Linux job never sees was a lint nobody saw. Two credential helpers and a test
+  seam that were unreachable on Windows are gated accordingly.
+
+- Google Antigravity probes the RPC listener ahead of the TLS one on Linux and
+  macOS too, not just Windows, and keeps each running product's listeners in
+  their own group when ordering them. With more than one product up, every RPC
+  listener is now tried before any TLS listener instead of the two products'
+  ports interleaving by number and putting back the `agy` handshake warnings
+  v1.5.0 set out to silence (#121). An `ANTIGRAVITY_LS_ADDRESS` that leaves no
+  host to connect to is dropped rather than probed.
+- A negative balance is now spelled the same way everywhere. DeepSeek, Moonshot
+  (whose `cash_balance` is explicitly a debt), Kimi, SuperGrok, and the TUI
+  panel rows rendered it as `$-5.71` while OpenRouter, Grok, Kilo, and Novita
+  rendered `-$5.71`. Every renderer now goes through one `format::money`, which
+  also keeps a negative zero or a sub-cent debt from printing as `-$0.00`.
+
+## [1.5.0] — 2026-08-23
+
+### Added
+
+- The Omarchy panel's reset row now shows the wall-clock time the limit window
+  reopens alongside the countdown — `Resets in 4h 5m · 13:54` — and dates it
+  whenever the reset lands on another day (#120).
+
+### Fixed
+
+- OpenRouter no longer hides a negative credit balance behind a healthy-looking
+  `$0.00` in green (#118). A balance in debt is shown with its sign — `-$5.71` —
+  and is treated as critical everywhere, including on an account that never
+  bought credits, where the consumed-percentage has no denominator and used to
+  report a reassuring 0%.
+- Google Antigravity no longer gives up when `ANTIGRAVITY_LS_ADDRESS` points at
+  a port that has moved. The override is still tried first, but discovered local
+  ports are now probed behind it, and a signed-out server's authentication error
+  is reported instead of being masked by connection refusals from products that
+  are simply not running (#119). On Windows the RPC listener is probed before
+  the TLS one, which also silences the TLS handshake warnings `agy` used to log
+  on every poll.
+
 ## [1.4.0] — 2026-08-21
 
 ### Added
@@ -1589,7 +1993,17 @@ vendors. Highlights:
 - Live API smoke test suite (`make smoke`) that exercises the real
   undocumented endpoints to detect schema drift before users do.
 
-[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.11.0...HEAD
+[1.11.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.10.0...v1.11.0
+[1.10.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.9.1...v1.10.0
+[1.9.1]: https://github.com/akitaonrails/ai-usagebar/compare/v1.9.0...v1.9.1
+[1.9.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.8.0...v1.9.0
+[1.8.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.7.0...v1.8.0
+[1.7.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.6.0...v1.7.0
+[1.6.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.5.2...v1.6.0
+[1.5.2]: https://github.com/akitaonrails/ai-usagebar/compare/v1.5.1...v1.5.2
+[1.5.1]: https://github.com/akitaonrails/ai-usagebar/compare/v1.5.0...v1.5.1
+[1.5.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/akitaonrails/ai-usagebar/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.2.0...v1.3.0

@@ -17,6 +17,12 @@ assert.equal(manifest.barWidget.defaults.showValue, true);
 const showValueSchema = manifest.barWidget.schema.find(row => row.key === 'showValue');
 assert.equal(showValueSchema.type, 'boolean');
 assert.equal(showValueSchema.defaultValue, true);
+// Opt-in, so an existing bar entry that has never seen this key keeps the
+// label it has today.
+assert.equal(manifest.barWidget.defaults.showProvider, false);
+const showProviderSchema = manifest.barWidget.schema.find(row => row.key === 'showProvider');
+assert.equal(showProviderSchema.type, 'boolean');
+assert.equal(showProviderSchema.defaultValue, false);
 
 const barWidgetSource = fs.readFileSync(new URL('./BarWidget.qml', import.meta.url), 'utf8');
 assert.match(barWidgetSource, /^BarWidget\s*\{/m);
@@ -36,6 +42,8 @@ assert.match(panelSource, /SettingsView\s*\{/);
 assert.match(panelSource, /function\s+openSettings\s*\(/);
 assert.match(panelSource, /setting\("lastSelectedEntryId",\s*""\)/);
 assert.match(panelSource, /setting\("showValue",\s*true\)/);
+assert.match(panelSource, /setting\("showProvider",\s*false\)/);
+assert.match(panelSource, /showProvider\s*\?\s*Model\.providerShort\(entry\)\s*:\s*""/);
 assert.match(panelSource, /function\s+persistSelection\s*\(/);
 assert.match(panelSource, /Model\.settingsWithOverrides\(root\.settings,\s*root\.moduleName,\s*values\)/);
 assert.match(panelSource, /bar\.shell\.updateEntryInline\(root\.moduleName,\s*entry\)/);
@@ -47,15 +55,27 @@ assert.match(settingsViewSource, /command:\s*\["ai-usagebar",\s*"settings",\s*"s
 assert.match(settingsViewSource, /command:\s*\["ai-usagebar",\s*"settings",\s*"apply"\]/);
 assert.match(settingsViewSource, /stdinEnabled:\s*true/);
 assert.match(settingsViewSource, /write\(root\.pendingPayload\s*\+\s*"\\n"\)/);
+assert.match(settingsViewSource, /password:\s*true/);
+assert.match(settingsViewSource, /function\s+finishApply\s*\(\)\s*\{[\s\S]*?scrubSecrets\(\)[\s\S]*?if\s*\(applyExitCode/s);
 assert.match(settingsViewSource, /signal\s+nousLoginRequested\(\)/);
+assert.match(settingsViewSource, /signal\s+copilotLoginRequested\(\)/);
 assert.match(settingsViewSource, /signal\s+showValueRequested\(bool\s+enabled\)/);
 assert.match(settingsViewSource, /label:\s*"Show usage value in the top bar"/);
+assert.match(settingsViewSource, /signal\s+showProviderRequested\(bool\s+enabled\)/);
+assert.match(settingsViewSource, /label:\s*"Show provider name in the top bar"/);
+assert.match(panelSource, /onShowProviderRequested/);
 assert.match(settingsViewSource, /Log in with Nous Research/);
-assert.match(settingsViewSource, /Leave the terminal open until login completes/);
+assert.match(settingsViewSource, /Log in with GitHub Copilot/);
+assert.match(settingsViewSource, /choose GitHub Copilot as primary and save/);
 assert.match(settingsViewSource, /model:\s*root\.snapshot\.keys/);
+assert.match(settingsViewSource, /Paste\s*"\s*\+\s*\(keyCard\.modelData\.secret_label/);
 assert.match(panelSource, /function\s+openNousLogin\s*\(/);
 assert.match(panelSource, /ai-usagebar auth nous login/);
 assert.match(panelSource, /onNousLoginRequested/);
+assert.match(panelSource, /function\s+openCopilotLogin\s*\(/);
+assert.match(panelSource, /gh auth login --web/);
+assert.match(panelSource, /onCopilotLoginRequested/);
+assert.doesNotMatch(settingsViewSource, /GitHub OAuth token|GITHUB_COPILOT_TOKEN/);
 assert.doesNotMatch(settingsViewSource, /command:\s*\[[^\]]*(?:api.?key|secret|pendingPayload)/i);
 
 const raw = JSON.stringify({primary: 'openai', entries: [
@@ -63,6 +83,7 @@ const raw = JSON.stringify({primary: 'openai', entries: [
     id: 'anthropic@work',
     name: 'anthropic · work',
     display_name: 'Claude · work',
+    short_name: 'cld',
     plan: 'Claude Max 20x',
     status: 'ready',
     error: null,
@@ -78,7 +99,7 @@ const raw = JSON.stringify({primary: 'openai', entries: [
     ]
   },
   {
-    id: 'openai', name: 'openai', display_name: 'Codex', plan: 'Plus', error: null,
+    id: 'openai', name: 'openai', display_name: 'Codex', short_name: 'gpt', plan: 'Plus', error: null,
     sections: [{type: 'metric', label: 'Codex weekly', percent: 95, value: '95%', detail: '', severity: 'critical'}]
   }
 ]});
@@ -137,6 +158,12 @@ const hiddenValueSettings = model.settingsWithOverrides(
 assert.equal(hiddenValueSettings.showValue, false);
 assert.equal(hiddenValueSettings.lastSelectedEntryId, 'openrouter@personal');
 assert.equal(selectedWidgetSettings.showValue, undefined);
+const shownProviderSettings = model.settingsWithOverrides(
+  hiddenValueSettings, 'akitaonrails.ai-usagebar', {showProvider: true});
+assert.equal(shownProviderSettings.showProvider, true);
+assert.equal(shownProviderSettings.showValue, false);
+assert.equal(shownProviderSettings.lastSelectedEntryId, 'openrouter@personal');
+assert.equal(hiddenValueSettings.showProvider, undefined);
 const protectedSettings = model.settingsWithOverrides({}, 'akitaonrails.ai-usagebar', {
   id: 'wrong-id', constructor: 'ignored', prototype: 'ignored', showValue: false
 });
@@ -158,11 +185,65 @@ assert.equal(model.barLabel(false, true, true, false, true, '29%'), '󰚩');
 assert.equal(model.barLabel(true, true, true, false, true, '95%'), '󰅙');
 assert.equal(model.barLabel(false, false, true, true, false, ''), '󰚩  …');
 
+// The provider tag is opt-in and arrives already resolved, so every call
+// above — no seventh argument at all — has to keep its historical label.
+assert.equal(model.barLabel(false, false, true, false, true, '29%', 'gpt'), '󰚩  gpt 29%');
+// Tag on, value off: the icon-only label grows the tag and nothing else.
+assert.equal(model.barLabel(false, false, false, false, true, '29%', 'gpt'), '󰚩  gpt');
+assert.equal(model.barLabel(true, false, true, false, true, '95%', 'cld'), '󰚩  cld 95%');
+// An entry with no headline still names its provider.
+assert.equal(model.barLabel(false, false, true, false, true, '', 'agy'), '󰚩  agy');
+// A vertical bar has no width for either field.
+assert.equal(model.barLabel(false, true, true, false, true, '29%', 'gpt'), '󰚩');
+// Before the first report there is no provider to name.
+assert.equal(model.barLabel(false, false, true, true, false, '', 'gpt'), '󰚩  …');
+assert.equal(model.barLabel(true, false, true, false, false, '', 'gpt'), '󰅙');
+// A tag that sanitizes down to nothing degrades to the label without one.
+assert.equal(model.barLabel(false, false, true, false, true, '29%', '   '), '󰚩  29%');
+assert.equal(model.barLabel(false, false, true, false, true, '29%', undefined), '󰚩  29%');
+
+// The codes come from Rust's VendorId::short_name via the report; the vendor
+// half of the machine id only stands in for a binary that predates the field.
+assert.equal(model.providerShort(parsed.entries[0]), 'cld');
+assert.equal(model.providerShort(parsed.entries[1]), 'gpt');
+assert.equal(model.providerShort({id: 'anthropic@work'}), 'anthropic');
+assert.equal(model.providerShort({id: 'anthropic_api'}), 'anthropic-api');
+assert.equal(model.providerShort({id: 'zai', short_name: '   '}), 'zai');
+assert.equal(model.providerShort(null), '');
+// Provider-controlled text can never reach Text.AutoText as markup.
+assert.equal(model.providerShort({id: 'x', short_name: '<b>x</b>'}), '‹b›x‹/b›');
+
 assert.equal(model.headline(parsed.entries[0]).text, '29%');
 assert.equal(model.headline(parsed.entries[1]).severity, 'critical');
 assert.equal(model.isAlarming(parsed.entries[0]), true); // stale
 assert.equal(model.isAlarming(parsed.entries[1]), true); // critical
-assert.equal(model.formatReset('2026-08-14T14:00:00Z', Date.parse('2026-08-14T12:00:00Z')), 'Resets in 2h 0m');
+// Reset-row fixtures are built from *local* calendar components, not UTC
+// strings, so every expectation below is a literal that holds in any
+// timezone the panel might run in. Deriving the expected clock from the same
+// getHours()/getMinutes() expression the implementation uses would pass no
+// matter what that expression did.
+const localReset = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).toISOString();
+const at = (y, mo, d, h, mi) => Date.parse(new Date(y, mo - 1, d, h, mi).toISOString());
+
+// Same local day: the clock alone is unambiguous.
+assert.equal(model.formatReset(localReset(2026, 8, 14, 22, 0), at(2026, 8, 14, 8, 0)),
+  'Resets in 14h 0m · 22:00');
+// Both fields zero-padded.
+assert.equal(model.formatReset(localReset(2026, 8, 14, 9, 5), at(2026, 8, 14, 8, 0)),
+  'Resets in 1h 5m · 09:05');
+// Under 24h but past midnight: the date is what stops "03:00" reading as a
+// time that already went by this morning.
+assert.equal(model.formatReset(localReset(2026, 8, 15, 3, 0), at(2026, 8, 14, 20, 0)),
+  'Resets in 7h 0m · Aug 15 03:00');
+// Long windows carry the date too.
+assert.equal(model.formatReset(localReset(2026, 9, 14, 14, 30), at(2026, 8, 14, 12, 0)),
+  'Resets in 31d 2h · Sep 14 14:30');
+// Day-of-month is not padded, matching the rest of the row's typography.
+assert.equal(model.formatReset(localReset(2026, 9, 5, 14, 0), at(2026, 8, 14, 12, 0)),
+  'Resets in 22d 2h · Sep 5 14:00');
+assert.equal(model.formatReset('2026-08-14T12:00:00Z', Date.parse('2026-08-14T12:00:00Z')), 'Reset due');
+assert.equal(model.formatReset('', Date.parse('2026-08-14T12:00:00Z')), '');
+assert.equal(model.formatReset('not-a-date', Date.parse('2026-08-14T12:00:00Z')), '');
 assert.equal(model.formatUpdated('2026-08-14T12:00:00Z', Date.parse('2026-08-14T12:03:00Z')), 'Updated 3m ago');
 assert.equal(model.metricDetail(parsed.entries[0].sections[1]), '60% elapsed · 31pts under');
 
@@ -248,6 +329,14 @@ const noEnabled = model.parseSettingsSnapshot(JSON.stringify({
 }));
 assert.equal(noEnabled.ok, true);
 assert.equal(noEnabled.primary, '');
+const copilotPrimary = model.parseSettingsSnapshot(JSON.stringify({
+  schema_version: 1, primary: 'anthropic',
+  primary_choices: [{id: 'anthropic', label: 'Claude'}, {id: 'copilot', label: 'GitHub Copilot'}],
+  keys: []
+}));
+assert.equal(copilotPrimary.ok, true);
+assert.equal(copilotPrimary.primary_choices[1].id, 'copilot');
+assert.equal(copilotPrimary.keys.some(key => key.id === 'copilot'), false);
 
 const patch = model.buildSettingsPatch('openai', [
   {id: 'kimi', action: 'set', value: 'secret-value'},

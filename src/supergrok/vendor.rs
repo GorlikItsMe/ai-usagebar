@@ -5,13 +5,15 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 
 use crate::countdown;
-use crate::format::{placeholders, substitute, updated_at_hm};
+use crate::format::{
+    placeholders, reset_credit_lines, reset_credits, substitute, updated_at_hm, usd,
+};
 use crate::pacing::PaceSeverity;
 use crate::pango::{self, color_span, escape, severity_color, severity_for};
 use crate::theme::Theme;
 use crate::tooltip::{Line as TooltipLine, render_bordered};
 use crate::usage::SuperGrokSnapshot;
-use crate::vendor::{RenderOpts, VendorOutcome};
+use crate::vendor::{RenderOpts, VendorId, VendorOutcome};
 use crate::waybar::{Class, WaybarOutput};
 
 use super::fetch::FetchOutcome;
@@ -26,20 +28,11 @@ pub fn build_placeholders(
 ) -> HashMap<&'static str, String> {
     let pct = snap.weekly_pct.to_string();
     let reset = countdown::format(snap.reset_at, now);
-    let prepaid = snap
-        .prepaid_balance
-        .map(|b| {
-            if b < 0.0 {
-                format!("-${:.2}", -b)
-            } else {
-                format!("${b:.2}")
-            }
-        })
-        .unwrap_or_else(|| "—".into());
+    let prepaid = snap.prepaid_balance.map(usd).unwrap_or_else(|| "—".into());
 
     placeholders(vec![
         ("icon", DEFAULT_ICON.to_string()),
-        ("vendor_short", "sgk".to_string()),
+        ("vendor_short", VendorId::Supergrok.short_name().to_string()),
         // Cross-vendor compatibility aliases for the single current pool.
         ("plan", snap.plan.clone()),
         ("session_pct", pct.clone()),
@@ -52,6 +45,11 @@ pub fn build_placeholders(
         ("sgk_reset", reset),
         ("sgk_period", snap.period.label().to_string()),
         ("sgk_prepaid", prepaid),
+        (
+            "sgk_resets_available",
+            snap.reset_credits.available.to_string(),
+        ),
+        ("sgk_resets", reset_credits(&snap.reset_credits)),
     ])
 }
 
@@ -139,6 +137,7 @@ fn render_tooltip(
 ) -> String {
     let blue = &theme.blue;
     let dim = &theme.dim;
+    let fg = &theme.fg;
 
     let mut lines: Vec<TooltipLine> = Vec::new();
     lines.push(TooltipLine::Center(format!(
@@ -159,16 +158,25 @@ fn render_tooltip(
     );
 
     if let Some(bal) = snap.prepaid_balance {
-        let bal_s = if bal < 0.0 {
-            format!("-${:.2}", -bal)
-        } else {
-            format!("${bal:.2}")
-        };
+        let bal_s = usd(bal);
         lines.push(TooltipLine::Body("".into()));
         lines.push(TooltipLine::Body(format!(
             " <span foreground='{dim}'>  󰢗  Prepaid API  {}</span>",
             escape(&bal_s)
         )));
+    }
+
+    if snap.reset_credits.available > 0 {
+        lines.push(TooltipLine::Body("".into()));
+        lines.push(TooltipLine::Body(format!(
+            " <span foreground='{fg}'>  󰁯  Reset credits</span>"
+        )));
+        for line in reset_credit_lines(&snap.reset_credits, now) {
+            lines.push(TooltipLine::Body(format!(
+                " <span foreground='{dim}'>     {}</span>",
+                escape(&line)
+            )));
+        }
     }
 
     if let Some((code, msg)) = outcome.last_error.as_ref() {
@@ -205,12 +213,7 @@ fn render_tooltip(
 
 impl From<FetchOutcome> for VendorOutcome {
     fn from(o: FetchOutcome) -> Self {
-        Self {
-            snapshot: crate::usage::VendorSnapshot::SuperGrok(o.snapshot),
-            stale: o.stale,
-            last_error: o.last_error,
-            cache_age: o.cache_age,
-        }
+        o.map(crate::usage::VendorSnapshot::SuperGrok)
     }
 }
 
@@ -232,6 +235,7 @@ mod tests {
             period: SuperGrokPeriod::Weekly,
             reset_at: Some(now() + chrono::Duration::hours(20)),
             prepaid_balance: Some(0.0),
+            reset_credits: Default::default(),
         }
     }
 
@@ -272,6 +276,44 @@ mod tests {
             out.tooltip
         );
         assert!(out.tooltip.contains("Resets in"));
+    }
+
+    #[test]
+    fn tooltip_reports_banked_resets_and_stays_silent_without_them() {
+        let snap = sample_snap();
+        let quiet = render(
+            &sample_outcome(snap.clone()),
+            &snap,
+            &Theme::default(),
+            &opts(),
+            now(),
+        );
+        assert!(!quiet.tooltip.contains("available"), "{}", quiet.tooltip);
+
+        let mut snap = snap;
+        snap.reset_credits = crate::usage::ResetCredits {
+            available: 1,
+            credits: vec![crate::usage::ResetCredit {
+                title: None,
+                expires_at: Some(now() + chrono::Duration::days(7)),
+            }],
+        };
+        let out = render(
+            &sample_outcome(snap.clone()),
+            &snap,
+            &Theme::default(),
+            &opts(),
+            now(),
+        );
+        assert!(out.tooltip.contains("Reset credits"), "{}", out.tooltip);
+        assert!(out.tooltip.contains("Expires"), "{}", out.tooltip);
+
+        let ph = build_placeholders(&snap, now());
+        assert_eq!(
+            ph.get("sgk_resets_available").map(String::as_str),
+            Some("1")
+        );
+        assert!(ph["sgk_resets"].starts_with("1 reset available"));
     }
 
     #[test]

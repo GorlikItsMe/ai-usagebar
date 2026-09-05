@@ -13,9 +13,9 @@
 use std::path::{Path, PathBuf};
 use std::{hash::Hash, hash::Hasher};
 
-use base64::Engine;
 use rusqlite::{Connection, OpenFlags};
 
+use crate::display::sanitize_untrusted_path;
 use crate::error::{AppError, Result};
 
 const TOKEN_KEY: &str = "cursorAuth/accessToken";
@@ -49,7 +49,7 @@ pub fn read_access_token(path: &Path) -> Result<String> {
         return Err(AppError::Credentials(format!(
             "Cursor database not found at {}. Open the Cursor IDE and sign in at least once, \
              then try again.",
-            path.display()
+            sanitize_untrusted_path(path)
         )));
     }
     // Read-only: this file is Cursor's own live state, not ours to lock for
@@ -59,7 +59,7 @@ pub fn read_access_token(path: &Path) -> Result<String> {
         Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| {
             AppError::Credentials(format!(
                 "could not open Cursor database at {}: {e}",
-                path.display()
+                sanitize_untrusted_path(path)
             ))
         })?;
     let token: String = conn
@@ -71,7 +71,7 @@ pub fn read_access_token(path: &Path) -> Result<String> {
         .map_err(|_| {
             AppError::Credentials(format!(
                 "no Cursor session found in {}. Sign in to the Cursor IDE, then try again.",
-                path.display()
+                sanitize_untrusted_path(path)
             ))
         })?;
     if token.trim().is_empty() {
@@ -102,12 +102,16 @@ pub fn read_agent_access_token(path: &Path) -> Result<String> {
         return Err(AppError::Credentials(format!(
             "cursor-agent auth file not found at {}. Run `cursor-agent` and sign in at least \
              once, then try again.",
-            path.display()
+            sanitize_untrusted_path(path)
         )));
     }
     let bytes = std::fs::read(path).map_err(|e| AppError::io_at(path, e))?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes)
-        .map_err(|e| AppError::Credentials(format!("could not parse {}: {e}", path.display())))?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
+        AppError::Credentials(format!(
+            "could not parse {}: {e}",
+            sanitize_untrusted_path(path)
+        ))
+    })?;
     let token = value
         .get("accessToken")
         .and_then(serde_json::Value::as_str)
@@ -115,7 +119,7 @@ pub fn read_agent_access_token(path: &Path) -> Result<String> {
         .ok_or_else(|| {
             AppError::Credentials(format!(
                 "no accessToken in {}. Sign in with `cursor-agent` again.",
-                path.display()
+                sanitize_untrusted_path(path)
             ))
         })?;
     Ok(token.to_string())
@@ -159,7 +163,7 @@ pub struct SessionAuth {
 /// unusable, so this is a credentials error, not a schema error (the *shape*
 /// of the wire endpoint isn't in play yet at this point).
 pub fn session_auth(token: &str) -> Result<SessionAuth> {
-    let claims = parse_jwt_claims(token).ok_or_else(|| {
+    let claims = crate::jwt::claims(token).ok_or_else(|| {
         AppError::Credentials(
             "Cursor session token could not be decoded. Sign in to the Cursor IDE again.".into(),
         )
@@ -189,23 +193,10 @@ pub fn session_auth(token: &str) -> Result<SessionAuth> {
     })
 }
 
-/// Decode a JWT's payload segment without verifying its signature — we trust
-/// it the same way the Cursor dashboard's own browser JS does (it never
-/// verifies either; the server is the one that rejects a bad token).
-fn parse_jwt_claims(token: &str) -> Option<serde_json::Value> {
-    let mut parts = token.split('.');
-    let _header = parts.next()?;
-    let payload = parts.next()?;
-    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload)
-        .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(payload))
-        .ok()?;
-    serde_json::from_slice(&decoded).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine as _;
     use tempfile::TempDir;
 
     /// Build a fake JWT with the given claims (no signature verification,

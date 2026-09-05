@@ -36,6 +36,10 @@ pub(crate) const VENDOR_SECRET_ENV_VARS: &[&str] = &[
     "XAI_API_KEY",
     "GROK_API_KEY",
     "OPENCODE_GO_API_KEY",
+    "COMMANDCODE_API_KEY",
+    "GITHUB_COPILOT_TOKEN",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
 ];
 
 pub(crate) fn vendor_secret_env_vars_to_remove(keep: &[&str]) -> Vec<&'static str> {
@@ -111,6 +115,7 @@ pub enum VendorId {
     #[serde(rename = "anthropic_api")]
     AnthropicApi,
     Openai,
+    Copilot,
     Zai,
     Openrouter,
     Deepseek,
@@ -130,6 +135,8 @@ pub enum VendorId {
     OpenCodeGo,
     #[serde(rename = "opencode-zen")]
     OpenCodeZen,
+    #[serde(rename = "commandcode")]
+    CommandCode,
 }
 
 impl VendorId {
@@ -138,6 +145,7 @@ impl VendorId {
             VendorId::Anthropic => "anthropic",
             VendorId::AnthropicApi => "anthropic_api",
             VendorId::Openai => "openai",
+            VendorId::Copilot => "copilot",
             VendorId::Zai => "zai",
             VendorId::Openrouter => "openrouter",
             VendorId::Deepseek => "deepseek",
@@ -154,6 +162,7 @@ impl VendorId {
             VendorId::NousResearch => "nous",
             VendorId::OpenCodeGo => "opencode-go",
             VendorId::OpenCodeZen => "opencode-zen",
+            VendorId::CommandCode => "commandcode",
         }
     }
 
@@ -165,6 +174,7 @@ impl VendorId {
             VendorId::Anthropic => "Claude",
             VendorId::AnthropicApi => "Anthropic API",
             VendorId::Openai => "Codex",
+            VendorId::Copilot => "GitHub Copilot",
             VendorId::Zai => "Z.AI",
             VendorId::Openrouter => "OpenRouter",
             VendorId::Deepseek => "DeepSeek",
@@ -181,6 +191,37 @@ impl VendorId {
             VendorId::NousResearch => "Nous Research",
             VendorId::OpenCodeGo => "OpenCode Go",
             VendorId::OpenCodeZen => "OpenCode Zen",
+            VendorId::CommandCode => "Command Code",
+        }
+    }
+
+    /// Compact three-letter code for the bar. This is the single source for
+    /// `{vendor_short}` in every renderer, the `usage --json` `short_name`
+    /// field, and any frontend that wants a Waybar-style provider tag; a
+    /// second copy in a placeholder map or a QML file is how the table forks.
+    pub const fn short_name(self) -> &'static str {
+        match self {
+            VendorId::Anthropic => "cld",
+            VendorId::AnthropicApi => "aac",
+            VendorId::Openai => "gpt",
+            VendorId::Copilot => "ghc",
+            VendorId::Zai => "zai",
+            VendorId::Openrouter => "opr",
+            VendorId::Deepseek => "dsk",
+            VendorId::Kimi => "kmi",
+            VendorId::Kilo => "klo",
+            VendorId::Novita => "nvt",
+            VendorId::Moonshot => "msh",
+            VendorId::Grok => "grk",
+            VendorId::Supergrok => "sgk",
+            VendorId::Antigravity => "agy",
+            VendorId::Cursor => "cur",
+            VendorId::Minimax => "mmx",
+            VendorId::Kiro => "kir",
+            VendorId::NousResearch => "nrs",
+            VendorId::OpenCodeGo => "ocg",
+            VendorId::OpenCodeZen => "ocz",
+            VendorId::CommandCode => "cmc",
         }
     }
 
@@ -189,6 +230,7 @@ impl VendorId {
             VendorId::Anthropic,
             VendorId::AnthropicApi,
             VendorId::Openai,
+            VendorId::Copilot,
             VendorId::Zai,
             VendorId::Openrouter,
             VendorId::Deepseek,
@@ -205,19 +247,16 @@ impl VendorId {
             VendorId::NousResearch,
             VendorId::OpenCodeGo,
             VendorId::OpenCodeZen,
+            VendorId::CommandCode,
         ]
     }
 }
 
-/// What a vendor returns from a successful fetch — snapshot + meta. Mirrors
-/// `anthropic::fetch::FetchOutcome` but vendor-agnostic.
-#[derive(Debug, Clone)]
-pub struct VendorOutcome {
-    pub snapshot: VendorSnapshot,
-    pub stale: bool,
-    pub last_error: Option<(u16, String)>,
-    pub cache_age: Option<std::time::Duration>,
-}
+/// What a vendor returns from a successful fetch — the same
+/// [`Outcome`](crate::outcome::Outcome) every vendor produces, once its own
+/// snapshot type has been widened to [`VendorSnapshot`]. Each vendor gets
+/// there with a single `outcome.map(VendorSnapshot::Whichever)`.
+pub type VendorOutcome = crate::outcome::Outcome<VendorSnapshot>;
 
 /// Options forwarded to renderers from the CLI.
 #[derive(Debug, Clone)]
@@ -259,6 +298,28 @@ mod tests {
         assert_eq!(VendorId::Zai.display_name(), "Z.AI");
     }
 
+    /// `{vendor_short}` is a documented format placeholder and now also rides
+    /// the `usage --json` report, so a duplicate or a re-typed code would make
+    /// two providers indistinguishable in a bar that shows nothing else.
+    #[test]
+    fn every_vendor_short_name_is_a_unique_three_letter_code() {
+        let mut seen = std::collections::BTreeSet::new();
+        for vendor in VendorId::all() {
+            let short = vendor.short_name();
+            assert_eq!(short.len(), 3, "{} is not three letters", vendor.slug());
+            assert!(
+                short.chars().all(|c| c.is_ascii_lowercase()),
+                "{} is not lowercase ascii",
+                vendor.slug()
+            );
+            assert!(seen.insert(short), "{short} is used by two vendors");
+        }
+        assert_eq!(VendorId::Anthropic.short_name(), "cld");
+        assert_eq!(VendorId::Openai.short_name(), "gpt");
+        assert_eq!(VendorId::Zai.short_name(), "zai");
+        assert_eq!(VendorId::Antigravity.short_name(), "agy");
+    }
+
     #[test]
     fn new_vendor_contracts_keep_public_names_and_slugs() {
         assert_eq!(VendorId::NousResearch.slug(), "nous");
@@ -290,6 +351,7 @@ mod tests {
             "MOONSHOT_API_KEY",
             "XAI_MANAGEMENT_KEY",
             "ANTHROPIC_ADMIN_KEY",
+            "GITHUB_COPILOT_TOKEN",
         ];
         for name in configured_defaults {
             assert!(VENDOR_SECRET_ENV_VARS.contains(&name), "missing {name}");
@@ -304,6 +366,12 @@ mod tests {
         assert!(removed.contains(&"ANTHROPIC_ADMIN_KEY"));
         assert!(removed.contains(&"OPENROUTER_API_KEY"));
         assert_eq!(removed.len(), VENDOR_SECRET_ENV_VARS.len() - 2);
+    }
+
+    #[test]
+    fn copilot_token_is_removed_before_unrelated_subprocesses_launch() {
+        let removed = vendor_secret_env_vars_to_remove(&[]);
+        assert!(removed.contains(&"GITHUB_COPILOT_TOKEN"));
     }
 
     #[tokio::test]

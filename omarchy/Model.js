@@ -85,6 +85,7 @@ function normalizeEntry(raw) {
     id: id,
     name: cleanText(raw.name, 240),
     display_name: cleanText(raw.display_name, 240),
+    short_name: cleanText(raw.short_name, 24),
     plan: cleanText(raw.plan, 240),
     status: error !== "" || raw.status === "error" ? "error" : "ready",
     error: error,
@@ -123,6 +124,16 @@ function providerName(entry) {
   var title = cleanText(entry.display_name || entry.name, 240).trim()
   if (title === "") title = baseProvider(entry.id).replace(/_/g, " ") || "AI usage"
   return autoTextSafe(title)
+}
+
+// The Waybar-style provider tag. `VendorId::short_name` in Rust owns the codes
+// and ships them as `short_name`; a binary older than that field has none, so
+// the machine id's vendor half stands in rather than a table living here.
+function providerShort(entry) {
+  if (!entry) return ""
+  var code = cleanText(entry.short_name, 24).trim()
+  if (code === "") code = baseProvider(entry.id).replace(/_/g, "-")
+  return autoTextSafe(code).trim()
 }
 
 function filteredEntries(entries, configuredProvider) {
@@ -189,14 +200,23 @@ function booleanSetting(value, fallback) {
   return fallback === true
 }
 
-function barLabel(alarming, vertical, showValue, loading, hasEntry, summaryText) {
+// `providerLabel` is already resolved by the caller: empty when the opt-in
+// provider switch is off, so the icon-and-value label is unchanged for everyone
+// who never turns it on. A vertical bar has no width for either field and
+// keeps showing the icon alone.
+function barLabel(alarming, vertical, showValue, loading, hasEntry, summaryText,
+                  providerLabel) {
   var icon = "󰚩"
   if (vertical) return alarming ? "󰅙" : icon
   if (loading && !hasEntry) return icon + "  …"
   if (!hasEntry) return alarming ? "󰅙" : icon
-  if (!showValue) return icon
-  var summary = autoTextSafe(summaryText).trim()
-  return summary === "" ? icon : icon + "  " + summary
+  var provider = autoTextSafe(providerLabel).trim()
+  var summary = showValue ? autoTextSafe(summaryText).trim() : ""
+  if (provider === "") return summary === "" ? icon : icon + "  " + summary
+  // One space between tag and value, matching Waybar's
+  // `{vendor_short} {session_pct}%`; the wider gap stays next to the icon.
+  return summary === "" ? icon + "  " + provider
+    : icon + "  " + provider + " " + summary
 }
 
 function headline(entry) {
@@ -241,12 +261,36 @@ function formatDuration(milliseconds) {
   return Math.max(1, minutes) + "m"
 }
 
+var MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+function pad2(value) {
+  return ("0" + value).slice(-2)
+}
+
+function isSameLocalDay(a, b) {
+  return a.getFullYear() === b.getFullYear()
+    && a.getMonth() === b.getMonth()
+    && a.getDate() === b.getDate()
+}
+
 function formatReset(resetAt, nowMs) {
   if (!resetAt) return ""
   var resetMs = new Date(String(resetAt)).getTime()
   if (!isFinite(resetMs)) return ""
   var remaining = resetMs - Number(nowMs)
-  return remaining > 0 ? "Resets in " + formatDuration(remaining) : "Reset due"
+  if (remaining <= 0) return "Reset due"
+  // Show the real local clock time the window reopens, so the absolute
+  // reset moment is visible next to the countdown. Date it whenever it
+  // lands on another day: a bare "03:00" on an 18h countdown reads as a
+  // time that has already passed, which is the ambiguity this row exists
+  // to remove. Keyed on the calendar day rather than on "is it 24h away",
+  // because tonight's reset crosses midnight long before it crosses 24h.
+  var at = new Date(resetMs)
+  var clock = pad2(at.getHours()) + ":" + pad2(at.getMinutes())
+  if (!isSameLocalDay(at, new Date(Number(nowMs))))
+    clock = MONTH_NAMES[at.getMonth()] + " " + at.getDate() + " " + clock
+  return "Resets in " + formatDuration(remaining) + " · " + clock
 }
 
 function formatUpdated(fetchedAt, nowMs) {
@@ -318,6 +362,7 @@ function parseSettingsSnapshot(raw) {
         id: keyId,
         label: cleanText(key.label, 120) || keyId,
         environment: cleanText(key.environment, 160),
+        secret_label: cleanText(key.secret_label, 120),
         note: cleanText(key.note, 240),
         configured: key.configured === true,
         inline_configured: key.inline_configured === true,
@@ -358,8 +403,8 @@ function buildSettingsPatch(primary, changes) {
       keys[id] = { action: "clear" }
     } else if (change.action === "set") {
       var value = String(change.value || "")
-      if (value === "") return { ok: false, error: "An edited API key is empty.", payload: "" }
-      if (value.length > 16384) return { ok: false, error: "An API key is too long.", payload: "" }
+      if (value === "") return { ok: false, error: "An edited credential is empty.", payload: "" }
+      if (value.length > 16384) return { ok: false, error: "A credential is too long.", payload: "" }
       keys[id] = { action: "set", value: value }
     } else return { ok: false, error: "A settings row has an invalid action.", payload: "" }
   }

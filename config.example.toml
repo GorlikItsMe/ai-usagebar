@@ -8,9 +8,9 @@
 [ui]
 # Which vendor the widget shows when `--vendor` is omitted, AND which tab
 # is selected when the TUI opens. Comment out to default to Anthropic.
-# Valid: anthropic | anthropic_api | openai | zai | openrouter | deepseek
+# Valid: anthropic | anthropic_api | openai | copilot | zai | openrouter | deepseek
 #        | kimi | kilo | novita | moonshot | grok | supergrok | antigravity
-#        | cursor | minimax | kiro | nous | opencode-go | opencode-zen
+#        | cursor | minimax | kiro | nous | opencode-go | opencode-zen | commandcode
 # When unset, the TUI opens on the Overview (all vendors at once); set this to
 # open directly on a vendor's tab instead.
 # primary = "anthropic"
@@ -100,6 +100,29 @@ enabled = true
 # consumes it: OpenAI usage comes only from Codex OAuth. Left commented out so
 # it isn't mistaken for a working alternative to `codex login`.
 # admin_key_env = "OPENAI_ADMIN_KEY"
+# Extra Codex logins, each its own auth.json — the same shape as
+# [[anthropic.accounts]], because Codex is an OAuth vendor too. Create a second
+# login with `CODEX_HOME=~/.codex-work codex login` and point at what it wrote.
+# Named accounts get isolated caches (~/.cache/ai-usagebar/openai/<label>) and
+# are selected with `--account <label>`; without it you get the default login
+# above, exactly as before.
+# [[openai.accounts]]
+# label = "work"
+# codex_auth_path = "~/.config/ai-usagebar/accounts/work-codex/auth.json"
+
+[copilot]
+# Disabled by default. GitHub Copilot quota comes from the private endpoint
+# used by VS Code. Sign in with the official GitHub CLI first:
+#   gh auth login --web
+# ai-usagebar obtains the OAuth token only by running `gh auth token`; it never
+# reads, copies, or stores a GitHub CLI, editor, or browser credential.
+# Set GITHUB_COPILOT_TOKEN only as an optional explicit environment override.
+# In Omarchy Settings, select GitHub Copilot as Primary Provider to enable it.
+enabled = false
+# Path to the official GitHub CLI. Unset looks `gh` up on PATH, which is how it
+# is normally installed; set this to pin the executable that runs on every
+# refresh.
+# gh_binary = "/usr/bin/gh"
 
 [zai]
 enabled = true
@@ -131,7 +154,12 @@ api_key_env = "DEEPSEEK_API_KEY"  # checked first; if set + non-empty, used
 # api_key = "sk-..."              # fallback; chmod 600 the file if you use it
 
 [kimi]
-# Disabled by default — enable once you've set a key (env var or inline).
+# Disabled by default. Two ways to authenticate:
+#   1. An existing Kimi Code CLI login: log in with `kimi` and just set
+#      `enabled = true` — nothing to create or paste. ai-usagebar reads the
+#      CLI's own OAuth session and refreshes it in place.
+#   2. An API key (env var or inline), which takes precedence when set. A Kimi
+#      For Coding subscription can issue one at kimi.com/code/console.
 # Saving a key in the Settings overlay writes the inline fallback AND flips
 # `enabled` to true; clearing the field removes the inline key again.
 # Shows Kimi Code subscription quota (weekly + 5h rolling window) from the
@@ -139,6 +167,9 @@ api_key_env = "DEEPSEEK_API_KEY"  # checked first; if set + non-empty, used
 enabled = false
 api_key_env = "KIMI_API_KEY"      # checked first; if set + non-empty, used
 # api_key = "sk-..."              # fallback; chmod 600 the file if you use it
+# credentials_path = "~/.kimi-code/credentials/kimi-code.json"  # CLI login file
+# region = "auto"                 # auto follows ~/.kimi-code/region;
+#                                 # cn -> api.kimi.com | global -> api.kimi.ai
 
 # --- Account-balance vendors -------------------------------------------------
 # These report your REMAINING credit as money, rather than plan usage as a %.
@@ -199,10 +230,12 @@ api_key_env = "XAI_MANAGEMENT_KEY" # checked first; if set + non-empty, used
 # reports an error saying so instead of querying the wrong team.
 # team_id = "..."
 
-# SuperGrok subscription usage — distinct from [grok] above. No API key enters
-# ai-usagebar: the official Grok Build CLI owns login, OIDC/provider refresh,
-# account scope, proxy settings, and credential locking. ai-usagebar invokes
-# its credential-free `x.ai/billing` ACP extension.
+# SuperGrok subscription usage — distinct from [grok] above. No API key of
+# its own: the official Grok Build CLI owns login, OIDC/provider refresh,
+# account scope, proxy settings, and credential locking. Billing and banked
+# resets use the `key` already in auth.json (read-only, sent in an
+# Authorization header, never copied or rewritten). The ACP `x.ai/billing`
+# extension is a fallback when the HTTPS billing endpoint is unavailable.
 [supergrok]
 # Disabled by default — enable after installing official Grok Build and running
 # `grok login` at least once.
@@ -210,15 +243,17 @@ enabled = false
 # Defaults to $GROK_HOME/bin/grok or ~/.grok/bin/grok, avoiding unrelated PATH
 # programs with the same name. Override only for a trusted official install.
 # grok_binary = "/opt/grok/bin/grok"
-# These files are hashed as opaque bytes only to invalidate cached usage when
-# the Grok login/scope changes. Their contents are never parsed or copied.
+# Cache-scope fingerprint inputs. config.toml is hashed as opaque bytes;
+# auth.json is also read for its billing `key`. Neither is copied or written.
 # auth_path = "/home/you/.grok/auth.json"
 # config_path = "/home/you/.grok/config.toml"
 
 # Google Antigravity. No credentials: usage is read from whichever local
 # Antigravity product is running (Antigravity 2.0, the `agy` CLI, or the IDE) —
 # all three share one account-wide quota. Set ANTIGRAVITY_LS_ADDRESS to
-# "host:port" only if auto-discovery of that local server ever fails.
+# "host:port" only if auto-discovery of that local server ever fails. It is
+# tried first, not exclusively: if that address is dead — a stale port after a
+# restart, say — discovery still runs and its ports are probed as fallbacks.
 [antigravity]
 enabled = false
 
@@ -311,3 +346,16 @@ enabled = false
 workspace_id = ""
 auth_cookie = ""
 low_balance_warn_usd = 5.0
+
+# Command Code (commandcode.ai). Disabled by default — enable it once any
+# local agent harness is signed in. There is no key to paste: the OAuth
+# credential written by the official `commandcode` CLI is reused as-is, and
+# it is only ever read, never refreshed or rewritten.
+[commandcode]
+enabled = false
+# Override where the credential is looked for. Leave commented out to search,
+# in order:
+#   ~/.commandcode/auth.json   (official command-code CLI)
+#   ~/.pi/agent/auth.json
+# COMMANDCODE_API_KEY in the environment outranks both.
+# auth_paths = ["~/.commandcode/auth.json"]

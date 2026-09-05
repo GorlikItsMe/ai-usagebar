@@ -102,6 +102,7 @@ fn parse_slug(s: &str) -> Option<VendorId> {
         "anthropic" => Some(VendorId::Anthropic),
         "anthropic_api" => Some(VendorId::AnthropicApi),
         "openai" => Some(VendorId::Openai),
+        "copilot" => Some(VendorId::Copilot),
         "zai" => Some(VendorId::Zai),
         "openrouter" => Some(VendorId::Openrouter),
         "deepseek" => Some(VendorId::Deepseek),
@@ -118,6 +119,7 @@ fn parse_slug(s: &str) -> Option<VendorId> {
         "nous" => Some(VendorId::NousResearch),
         "opencode-go" => Some(VendorId::OpenCodeGo),
         "opencode-zen" => Some(VendorId::OpenCodeZen),
+        "commandcode" => Some(VendorId::CommandCode),
         _ => None,
     }
 }

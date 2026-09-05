@@ -1,6 +1,6 @@
 # ai-usagebar
 
-Native Omarchy Quattro panel, Waybar widget, and tabbed TUI for AI plan usage across **Claude**, **Codex/ChatGPT**, **Z.AI (GLM)**, **OpenRouter**, **DeepSeek**, **Kimi**, **Nous Research**, **OpenCode Go**, and other supported AI coding services.
+Native Omarchy Quattro panel, Waybar widget, and tabbed TUI for AI plan usage across **Claude**, **Codex/ChatGPT**, **GitHub Copilot**, **Z.AI (GLM)**, **OpenRouter**, **DeepSeek**, **Kimi**, **Nous Research**, **OpenCode Go**, **Command Code**, and other supported AI coding services.
 
 ai-usagebar began as a Rust port of
 [`claudebar`](https://github.com/mryll/claudebar) and remains drop-in
@@ -43,6 +43,85 @@ codebase.
 
 ## Install
 
+### Nix
+
+Run either application directly from GitHub:
+
+```bash
+nix run github:akitaonrails/ai-usagebar
+nix run github:akitaonrails/ai-usagebar#tui
+```
+
+Install both `ai-usagebar` and `ai-usagebar-tui` into your user profile:
+
+```bash
+nix profile install github:akitaonrails/ai-usagebar
+```
+
+For a flake-based NixOS or Home Manager configuration, add the input in your
+root `flake.nix`:
+
+```nix
+inputs.ai-usagebar.url = "github:akitaonrails/ai-usagebar";
+```
+
+Pass `inputs` to your NixOS modules with `specialArgs`:
+
+```nix
+nixpkgs.lib.nixosSystem {
+  system = "x86_64-linux";
+  specialArgs = { inherit inputs; };
+  modules = [ ./configuration.nix ];
+}
+```
+
+For standalone Home Manager, use `extraSpecialArgs`:
+
+```nix
+let
+  system = "x86_64-linux";
+in
+home-manager.lib.homeManagerConfiguration {
+  pkgs = nixpkgs.legacyPackages.${system};
+  extraSpecialArgs = { inherit inputs; };
+  modules = [ ./home.nix ];
+}
+```
+
+If your configuration already passes `inputs` through these arguments, you do
+not need to add it again. Then consume the package in a NixOS module:
+
+```nix
+{ inputs, pkgs, ... }:
+{
+  environment.systemPackages = [
+    inputs.ai-usagebar.packages.${pkgs.stdenv.hostPlatform.system}.default
+  ];
+}
+```
+
+The equivalent Home Manager module is:
+
+```nix
+{ inputs, pkgs, ... }:
+{
+  home.packages = [
+    inputs.ai-usagebar.packages.${pkgs.stdenv.hostPlatform.system}.default
+  ];
+}
+```
+
+Alternatively, apply the overlay when you want the package available as
+`pkgs.ai-usagebar`:
+
+```nix
+{ inputs, pkgs, ... }:
+{
+  nixpkgs.overlays = [ inputs.ai-usagebar.overlays.default ];
+  environment.systemPackages = [ pkgs.ai-usagebar ];
+}
+```
+
 ### Omarchy Quattro
 
 The native plugin is a display frontend and does not bundle the
@@ -67,6 +146,9 @@ QML settings page. **Right-click intentionally opens `ai-usagebar-tui` in a
 terminal**; it is not the settings shortcut. Middle-click or use the mouse
 wheel to switch providers. In QML settings, turn off **Show usage value in the
 top bar** for an icon-only widget; the panel and tooltip keep the full details.
+Turn on **Show provider name in the top bar** to prefix the entry with the same
+three-letter code Waybar's `{vendor_short}` prints, so a bar cycling several
+providers says which one it is showing.
 
 The source-built `ai-usagebar` AUR package can replace `ai-usagebar-bin` in
 the first command.
@@ -129,15 +211,16 @@ come from environment variables or `config.toml`.
 | Claude | OAuth from `~/.claude/.credentials.json` or the macOS login Keychain | Run `claude` once. Tokens refresh automatically. |
 | Anthropic API | Organization Admin key | Opt in with `ANTHROPIC_ADMIN_KEY` or `[anthropic_api] api_key`. Inference and Claude Code keys do not work. |
 | Codex | OAuth, read from `~/.codex/auth.json` | Run `codex login` once. Token auto-refreshes. |
+| GitHub Copilot | GitHub CLI OAuth | Run `gh auth login --web`, then choose GitHub Copilot as the primary provider in Settings. ai-usagebar gets the token only with `gh auth token`; `GITHUB_COPILOT_TOKEN` is an optional explicit override. |
 | Z.AI | API key (`ZAI_API_KEY` env or `[zai] api_key` in config) | Set either. |
 | OpenRouter | API key (`OPENROUTER_API_KEY` env or `[openrouter] api_key` in config) | Set either. Named keys are supported. |
 | DeepSeek | API key (`DEEPSEEK_API_KEY` or config) | Set either and opt in. |
-| Kimi | API key (`KIMI_API_KEY` or config) | Set either and opt in. |
+| Kimi | Existing Kimi Code CLI login **or** API key (`KIMI_API_KEY` or config) | Opt in, then either log in with `kimi` (nothing to paste) or set an API key, which wins when present. A Kimi For Coding subscription can issue one at kimi.com/code/console. |
 | Kilo | API key (`KILO_API_KEY` env or `[kilo] api_key` in config) | Set either. Opt-in. For a team balance, also set `[kilo] organization_id`; omit it for the personal balance. |
 | Novita | API key (`NOVITA_API_KEY` env or `[novita] api_key` in config) | Set either. Opt-in. |
 | Moonshot | API key (`MOONSHOT_API_KEY` or config) | Opt in. Set region `cn` for CNY; `global` uses USD. |
 | Grok (xAI) | Management key | Opt in with `XAI_MANAGEMENT_KEY` or config. An inference key does not work. |
-| SuperGrok | Official Grok Build ACP extension | Opt in, install Grok Build, and run `grok login`. This reports subscription usage, not the Management API balance. |
+| SuperGrok | Existing `grok login` (its `auth.json` key, or its ACP extension) | Opt in, install Grok Build, and run `grok login`. This reports subscription usage, not the Management API balance. |
 | MiniMax | Token Plan subscription key | Opt in with `MINIMAX_API_KEY` or config. Choose the matching global or China region; pay-as-you-go keys do not work. |
 | Google Antigravity | Local Antigravity server | Opt in and keep Antigravity or an interactive `agy` session running. |
 | Cursor | Existing Cursor IDE or `cursor-agent` login | Opt in and sign in once. `cursor-agent` is the headless fallback. |
@@ -145,6 +228,7 @@ come from environment variables or `config.toml`.
 | Nous Research | OAuth device flow | Enable `[nous]`, click **Log in with Nous Research** in the Omarchy settings panel, or run `ai-usagebar auth nous login`. Credentials are kept in ai-usagebar's separate platform config directory (`~/.config/ai-usagebar/credentials.json` on Linux). |
 | OpenCode Go | API key (`OPENCODE_GO_API_KEY` env or `[opencode-go] api_key` in config) | Enable `[opencode-go]`, then enter the key in the Omarchy settings panel or set the environment variable. |
 | OpenCode Zen | Session cookie (`[opencode-zen] auth_cookie` in config) | Opt in. Copy the workspace id from your billing URL and the `auth` session cookie from your browser (DevTools → Cookies); both live under `[opencode-zen]`. Reports the pay-as-you-go balance, not Go-plan quotas. |
+| Command Code | Existing `commandcode` or pi login | Enable `[commandcode]` and sign in to either one once. No key to paste; `COMMANDCODE_API_KEY` overrides if you prefer one. |
 
 ### Nous credits and OpenCode Go
 
@@ -168,6 +252,31 @@ settings command over stdin and are never placed in QML command arguments. Cache
 entries are tied to the endpoint and a one-way key fingerprint, so changing
 accounts cannot reuse another account's fresh or stale usage.
 
+### Command Code
+
+Command Code meters spend rather than tokens, so its two rolling windows are
+priced in dollars: `$1.23 of $14.00` for the 5-hour window and `$5.24 of $35.00`
+for the weekly one, alongside the monthly credit that is left. The percentages
+the bar and the meters show are derived from those figures.
+
+**There is no key to enter, and no key field in the settings panel.**
+Command Code appears in the provider selector but not in the key list, the same
+way Claude, Codex, Cursor and Kiro do — enable `[commandcode]` and it works.
+
+Credentials are reused, never issued. The OAuth token comes from
+`~/.commandcode/auth.json` from the official CLI first, then
+`~/.pi/agent/auth.json`; `COMMANDCODE_API_KEY` outranks both. **The token is
+only ever read.**
+Refreshing it belongs to the CLI that owns the file, and writing back from here
+would race the harnesses that share it; an expired token is reported as expired
+instead. Set `[commandcode] auth_paths` to search somewhere else entirely.
+
+The plan's monthly allowance is not reported by the API, so a small table maps
+the plan id to it (GOAT → $70, and so on). An unrecognised plan keeps its id
+and simply omits the "spent of allowance" line rather than inventing a
+denominator. Cache entries are tied to the endpoint and a one-way token
+fingerprint, so changing accounts cannot reuse another account's usage.
+
 #### Grok: team-scoped vs organization-scoped keys
 
 The balance lives at `/v1/billing/teams/{team}/prepaid/balance`, so a team has to
@@ -186,8 +295,9 @@ rather than silently querying the wrong URL.
 
 ### Enabling a vendor
 
-`enabled = true` is what makes a vendor fetch. Anthropic API, DeepSeek, Kimi,
-Kilo, Novita, Moonshot, Grok, SuperGrok, Antigravity, Cursor, MiniMax, and Kiro CLI all default to **disabled** so that existing
+`enabled = true` is what makes a vendor fetch. Anthropic API, GitHub Copilot,
+DeepSeek, Kimi, Kilo, Novita, Moonshot, Grok, SuperGrok, Antigravity, Cursor,
+MiniMax, and Kiro CLI all default to **disabled** so that existing
 installs are unaffected until you opt in. Use either method:
 
 - Use the gear or `s` in the Omarchy panel, or run
@@ -196,8 +306,23 @@ installs are unaffected until you opt in. Use either method:
   `config.toml`.
 - Add `enabled = true` to the vendor's config section alongside the key.
 
-The primary-vendor selector only offers vendors that are currently enabled, so a
-vendor you haven't opted into cannot be set as primary.
+The primary-vendor selector only offers enabled vendors, except GitHub Copilot:
+after signing in with GitHub CLI, selecting it as primary explicitly enables
+`[copilot]` at the same time.
+
+Vendors that authenticate through a local login rather than a key — Cursor,
+Kiro CLI, SuperGrok, Antigravity, and Kimi when you have a Kimi For Coding
+subscription — have no key to save, so enable them with `enabled = true` in
+`config.toml`.
+
+GitHub Copilot has no token field in the Omarchy or terminal Settings forms.
+Run `gh auth login --web`, then select **GitHub Copilot** under **Primary
+Provider** and save. That enables `[copilot]` and sets it as primary, making it
+fetchable. At fetch time ai-usagebar runs only the fixed, structured
+`gh auth token` command; it never parses GitHub CLI configuration, credential
+stores, editor state, or browser state, and never writes the token to config or
+cache. `GITHUB_COPILOT_TOKEN` is an optional explicit environment override and
+takes precedence over GitHub CLI OAuth.
 
 ### Credential resolution order (for API-key vendors)
 
@@ -213,9 +338,11 @@ For each API-key vendor, ai-usagebar checks in this order:
   Redact them before committing that file to dotfiles. Environment variables
   remain the default and avoid storing keys in the config.
 - Claude and Codex credentials stay in files managed by their official CLIs.
-- SuperGrok credentials stay inside Grok Build. ai-usagebar receives a
-  credential-free billing result and hashes auth/config files only to separate
-  caches between logins.
+- SuperGrok credentials stay inside Grok Build. ai-usagebar reads the login's
+  `key` from `auth.json` and uses it in the outgoing `Authorization` headers
+  of the billing request and the remaining-resets RPC; it never copies,
+  caches, refreshes, or writes that key back. Auth/config files are also
+  hashed as opaque bytes to separate caches between logins.
 - Cursor's `state.vscdb` and `cursor-agent` fallback `auth.json` are read-only.
 - kiro-cli's `data.sqlite3` is read-only. Refreshed credentials go to an
   account-scoped `kiro/oauth.json` file, mode `600` on Unix.
@@ -232,6 +359,46 @@ macOS's `security` tool to read and refresh the `Claude Code-credentials` item.
   `Claude Code-credentials-<hash>` Keychain item.
 - Named accounts use the scoped Keychain item on macOS and fall back to their
   credentials file on Linux.
+
+## Known issues
+
+### macOS: repeated Keychain prompts for Claude Code (#148)
+
+**Affects every release up to and including 1.10.0, on macOS only.**
+
+When ai-usagebar refreshes the Claude OAuth token it writes the result back to
+the login Keychain through the native Security.framework API. That marks the
+`Claude Code-credentials` item as belonging to ai-usagebar's own code signature
+(`cdhash:…`). Claude Code reads the same item with `/usr/bin/security`, whose
+partition is `apple-tool:`, so from the next launch onward every read raises a
+Keychain permission dialog — once per `claude` process, which means bursts of
+them across subagents, `claude -p` jobs and IDE integrations.
+
+`securityd` logs it as `ACL partition mismatch`. **"Always Allow" does not
+help**: it edits the trusted-application list, not the partition list.
+
+To clear it, sign in to Claude Code again:
+
+```
+claude
+/login
+```
+
+Claude Code recreates the item through `security`, restoring the `apple-tool:`
+partition. Note that ai-usagebar's next token write-back reintroduces the
+problem, so this is relief rather than a cure.
+
+To stop it recurring until the fix ships, set `enabled = false` under
+`[anthropic]` in `config.toml`. That removes Claude from the panel and from the
+automatic refresh cycle, so nothing writes to the Keychain. An explicit
+`ai-usagebar --vendor anthropic` still fetches — `--vendor` overrides the
+enabled flag by design — so avoid that too while the workaround is in place.
+
+A fix — writing through `security(1)` so the writer and reader share a
+partition — is being worked on in [#148]. Linux is unaffected: there the
+credential is a file, not a Keychain item.
+
+[#148]: https://github.com/akitaonrails/ai-usagebar/issues/148
 
 ## Configuration
 
@@ -260,6 +427,7 @@ display option, account path, region, and API-key setting.
 ai-usagebar                        # uses [ui] primary (defaults to anthropic)
 ai-usagebar --vendor anthropic_api
 ai-usagebar --vendor openai
+ai-usagebar --vendor copilot
 ai-usagebar --vendor zai
 ai-usagebar --vendor openrouter
 ai-usagebar --vendor deepseek
@@ -288,9 +456,11 @@ The JSON report has two views of each provider:
   grouped rows, and spacers. Rows without a percentage do not invent one.
 
 The report also includes the configured `primary` id. Each entry has
-`display_name`, `status`, `stale`, and `fetched_at`; metric rows may add
-`severity` and an absolute `reset_at`. These fields are additive, so existing
-consumers remain compatible.
+`display_name`, `short_name`, `status`, `stale`, and `fetched_at`; metric rows
+may add `severity` and an absolute `reset_at`. These fields are additive, so
+existing consumers remain compatible. `short_name` is the same three-letter
+code `{vendor_short}` prints, so a frontend that wants a compact provider tag
+takes it from the report instead of keeping its own table.
 
 ## Standalone TUI
 
@@ -327,6 +497,8 @@ The widget reads the providers and accounts already enabled in
 - The gear or `s` opens QML settings.
 - QML settings can hide the bar's percentage or balance for an icon-only
   widget; this applies immediately and preserves the full panel and tooltip.
+- QML settings can also show the provider's `{vendor_short}` code before that
+  value (`cld 29%`). It is off by default and applies immediately.
 - Right-click launches the TUI.
 - Middle-click or the mouse wheel switches providers.
 - The selected provider or named account is remembered across shell reloads
@@ -455,6 +627,27 @@ If you'd rather see them all at once:
 
 > Why 300s? The Anthropic and OpenAI Codex endpoints are undocumented and rate-limit aggressively below ~300s. The cache TTL is 60s so multi-monitor instances coexist, but Waybar's polling interval should stay at 300s.
 
+### Multiple Codex accounts
+
+Two ChatGPT subscriptions, each its own login:
+
+```bash
+CODEX_HOME=~/.codex-work codex login
+```
+
+```toml
+[[openai.accounts]]
+label = "work"
+codex_auth_path = "~/.codex-work/auth.json"
+```
+
+```bash
+ai-usagebar --vendor openai --account work
+```
+
+Each account keeps its own cache and refreshes independently. Without
+`--account`, the default `codex_auth_path` login is used exactly as before.
+
 ### Multiple Claude accounts
 
 Named accounts appear as separate TUI tabs and report entries. The recommended
@@ -524,6 +717,11 @@ ai-usagebar --vendor openrouter --format '${or_balance} remaining'
 
 Shared claudebar placeholders and every provider-specific field are listed in
 the [format placeholder reference](docs/format-placeholders.md).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the pre-PR gate, the checklist,
+and the bar a new provider has to clear.
 
 ## Local development
 
